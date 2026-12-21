@@ -1,0 +1,23 @@
+name: iPhone
+on:
+  push:
+    paths: ['ios/**', 'scripts/test-ios.sh', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', 'scripts/test-ios.sh', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: iphone-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+jobs:
+  test:
+    timeout-minutes: 25
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: xcodebuild -version
+      - run: swift test --package-path ios
+      - run: scripts/test-ios.sh
