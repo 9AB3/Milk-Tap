@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 from urllib.parse import urlsplit
+from xml.parsers.expat import ExpatError
 
 
 def require(condition, message):
@@ -14,16 +15,27 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def read_plist(path):
-    contents = plistlib.loads(path.read_bytes())
-    require(isinstance(contents, dict), f"Expected a dictionary in {path.name}")
+def parse_plist(data, source):
+    require(data, f"Empty property list for {source}")
+    try:
+        contents = plistlib.loads(data)
+    except (plistlib.InvalidFileException, ExpatError, ValueError) as exc:
+        raise ValueError(f"Invalid property list for {source}: {exc}") from exc
+    require(isinstance(contents, dict), f"Expected a dictionary for {source}")
     return contents
+
+
+def read_plist(path):
+    return parse_plist(path.read_bytes(), f"{path.parent.name}/{path.name}")
 
 
 def signed_entitlements(bundle):
     subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(bundle)], check=True)
-    data = subprocess.check_output(["/usr/bin/codesign", "-d", "--entitlements", "-", str(bundle)])
-    return plistlib.loads(data)
+    # By default codesign renders entitlements for humans. Request a plist (Apple TN3125).
+    data = subprocess.check_output(
+        ["/usr/bin/codesign", "--display", "--entitlements", "-", "--xml", str(bundle)]
+    )
+    return parse_plist(data, f"signed entitlements of {bundle.name}")
 
 
 def verify_bundle(bundle, group):

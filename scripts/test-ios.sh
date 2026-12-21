@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+python3 ios/scripts/test_verify_archive.py -v
+
 # Select an installed iPhone rather than relying on Xcode's marketing names.
 device=${SIMULATOR_ID:-$(xcrun simctl list devices available --json | python3 -c '
 import json, sys
