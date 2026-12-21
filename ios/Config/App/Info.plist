@@ -6,6 +6,8 @@
     <string>Milk Tap</string>
     <key>MilkTapAppGroup</key>
     <string>$(MILK_TAP_APP_GROUP)</string>
+    <key>MilkTapPrivacyURL</key>
+    <string>$(MILK_TAP_PRIVACY_URL)</string>
     <key>MilkTapAPIBaseURL</key>
     <string>$(MILK_TAP_API_BASE_URL)</string>
     <key>UILaunchScreen</key>

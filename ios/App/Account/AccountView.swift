@@ -42,7 +42,10 @@ struct AccountView: View {
             }
             .listRowBackground(Color.milkSurface)
 
-            if cloud.signedIn {
+            if cloud.needsSignOutRetry {
+                Button("Retry sign out") { cloud.signOut() }
+                    .listRowBackground(Color.milkSurface)
+            } else if cloud.signedIn {
                 Section {
                     if cloud.isSyncing {
                         ProgressView("Syncing history…")

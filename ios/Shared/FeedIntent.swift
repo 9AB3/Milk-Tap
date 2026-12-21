@@ -29,18 +29,22 @@ struct FeedIntent: AppIntent {
     func perform() async throws -> some IntentResult {
         defer { SharedTracker.refreshWidget() }
         let store = try SharedTracker.open()
+        try apply(to: store, at: Date())
+        try await ReminderScheduler.shared.reconcile(store)
+        return .result()
+    }
+
+    func apply(to store: TrackerStore, at timestamp: Date) throws {
         try store.update { state in
             // Ignore a second tap delivered from an obsolete timeline entry.
             switch command {
             case .left, .right:
                 guard state.active == nil else { return }
-                try state.apply(.start(command == .left ? .left : .right), now: Date())
+                try state.apply(.start(command == .left ? .left : .right), now: timestamp)
             case .change, .stop:
                 guard let current = state.active?.revision, current.uuidString == revision else { return }
-                try state.apply(command == .stop ? .stop(current) : .switchSide(current), now: Date())
+                try state.apply(command == .stop ? .stop(current) : .switchSide(current), now: timestamp)
             }
         }
-        try await ReminderScheduler.shared.reconcile(store)
-        return .result()
     }
 }

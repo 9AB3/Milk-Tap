@@ -68,6 +68,11 @@ struct SettingsView: View {
                     Label("Account and backup", systemImage: "person.crop.circle")
                 }
                 .accessibilityIdentifier("settings.account")
+                NavigationLink {
+                    PrivacyNotice()
+                } label: {
+                    Label("Privacy", systemImage: "hand.raised")
+                }
             } footer: {
                 Text("Your history stays on this iPhone until you choose to sign in and sync. Reminder and widget preferences stay on each device.")
             }
@@ -126,7 +131,7 @@ struct SettingsView: View {
         } else {
             TimelineView(.everyMinute) { context in
                 if let next = model.state.nextReminder(now: context.date) {
-                    LabeledContent("Next reminder", value: next.formatted(date: .abbreviated, time: .standard))
+                    LabeledContent("Next reminder", value: next.notificationInstant.formatted(date: .abbreviated, time: .standard))
                 } else if model.state.active != nil || model.state.feeds.isEmpty {
                     Text("Your next reminder will be scheduled when you finish feeding.")
                 } else {
@@ -178,5 +183,38 @@ private struct WidgetGuide: View {
             Text(title).fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PrivacyNotice: View {
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                section("On your iPhone", "The app and its widget share a protected file containing your feeds and settings. This history is excluded from device backups. If you delete the app without syncing first, your history may be lost.")
+                section("On the Lock Screen", "The widget shows the current side and timer. Last feed details are off by default. Reminders are scheduled on this iPhone. You can change what appears in Milk Tap and in iPhone Settings.")
+                section("Optional backup", "When you sign in, Apple verifies your identity. Milk Tap uses an account identifier to sync the sides, times and durations of completed feeds through a service hosted on Render. No name or email address is requested. Records are encrypted in transit and in storage. The service can read the records to sync them.")
+                section("Your choices", "Sign out to pause backup on this iPhone. Delete a feed to remove it from synced history. A deletion marker prevents old copies from returning. Use Account and backup to delete your account and cloud records, or to erase a signed-out local copy. Other devices may keep local copies. Database backups may retain deleted data until they expire.")
+                section("No tracking", "Milk Tap does not use advertising or analytics trackers.")
+                if let address = Bundle.main.object(forInfoDictionaryKey: "MilkTapPrivacyURL") as? String,
+                   let url = URL(string: address), url.scheme == "https", url.host != nil {
+                    Link("Privacy policy and contact details", destination: url)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(24)
+        }
+        .background(Color.milkBackground)
+        .navigationTitle("Privacy")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func section(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(.title3, design: .serif, weight: .semibold))
+                .foregroundStyle(Color.milkInk)
+                .accessibilityAddTraits(.isHeader)
+            Text(body).foregroundStyle(Color.milkSecondary)
+        }
     }
 }

@@ -1,6 +1,12 @@
 import Foundation
 import UserNotifications
 
+extension Date {
+    var notificationInstant: Date {
+        Date(timeIntervalSince1970: ceil(timeIntervalSince1970))
+    }
+}
+
 protocol ReminderDelivery: Sendable {
     func replace(with due: Date?) async throws
 }
@@ -15,7 +21,7 @@ struct LocalReminders: ReminderDelivery {
         content.sound = .default
         // Use an absolute instant. A change of time zone must not shift the
         // interval that the user selected. Round up to the next whole second.
-        let instant = Date(timeIntervalSince1970: ceil(due.timeIntervalSince1970))
+        let instant = due.notificationInstant
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let parts = calendar.dateComponents(in: calendar.timeZone, from: instant)

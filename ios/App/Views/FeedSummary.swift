@@ -145,7 +145,7 @@ struct FeedSummary: View {
         guard model.state.settings.remindersEnabled else { return "Off" }
         guard model.state.active == nil else { return "After this feed" }
         guard last != nil else { return "After first feed" }
-        guard let next = model.state.nextReminder(now: now) else { return "None scheduled" }
+        guard let next = model.state.nextReminder(now: now)?.notificationInstant else { return "None scheduled" }
         let sameDay = Calendar.current.isDate(next, inSameDayAs: now)
         return next.formatted(date: sameDay ? .omitted : .abbreviated, time: .standard)
     }

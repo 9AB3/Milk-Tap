@@ -54,6 +54,23 @@ final class CloudAccountTests: XCTestCase {
     }
 
     @MainActor
+    func testCannotReplaceSessionUntilKeychainCleanupSucceeds() async throws {
+        let store = try makeStore()
+        let vault = MemoryVault()
+        let cloud = CloudAccount(store: store, api: AccountServiceStub(), vault: vault)
+        await cloud.signIn(credentials("A"), appleUser: "A")
+        vault.failRemoval = true
+        cloud.signOut()
+        XCTAssertTrue(cloud.needsSignOutRetry)
+        await cloud.signIn(credentials("A"), appleUser: "A")
+        XCTAssertFalse(cloud.signedIn)
+        vault.failRemoval = false
+        cloud.signOut()
+        XCTAssertFalse(cloud.needsSignOutRetry)
+        XCTAssertNil(vault.saved)
+    }
+
+    @MainActor
     func testAccountDeletionClearsLocalCopyOnlyAfterSuccess() async throws {
         let store = try makeStore()
         let vault = MemoryVault()
@@ -93,7 +110,11 @@ private final class MemoryVault: SessionVault {
     var saved: CloudSession?
     func read() throws -> CloudSession? { saved }
     func save(_ session: CloudSession) throws { saved = session }
-    func remove() throws { saved = nil }
+    var failRemoval = false
+    func remove() throws {
+        if failRemoval { throw KeychainVault.VaultError() }
+        saved = nil
+    }
 }
 
 private struct AccountServiceStub: CloudService {

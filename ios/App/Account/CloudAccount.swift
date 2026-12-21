@@ -18,6 +18,7 @@ final class CloudAccount: ObservableObject {
     @Published private(set) var hasLocalBinding = false
     @Published private(set) var isSyncing = false
     @Published private(set) var isBusy = false
+    @Published private(set) var needsSignOutRetry = false
     @Published private(set) var lastSync: Date?
     @Published private(set) var message: String?
     @Published var hasConflict = false
@@ -78,7 +79,7 @@ final class CloudAccount: ObservableObject {
     }
 
     func signIn(_ credentials: AppleLogin, appleUser: String) async {
-        guard let api, !signedIn, !isBusy else { return }
+        guard let api, !signedIn, !isBusy, !needsSignOutRetry else { return }
         isBusy = true
         defer { isBusy = false }
         message = nil
@@ -118,6 +119,10 @@ final class CloudAccount: ObservableObject {
     /// Coalesce overlapping triggers, including edits during an upload.
     func sync() {
         guard !isBusy else { return }
+        if needsSignOutRetry {
+            signOut()
+            return
+        }
         if needsUnlock { restore() }
         guard let session, let api else { return }
         if transfer != nil {
@@ -188,13 +193,16 @@ final class CloudAccount: ObservableObject {
             Task { try? await api.signOut(token: session.token) }
         }
         session = nil
+        needsUnlock = false
         lastSync = nil
         hasConflict = false
         message = notice
         do {
             try vault.remove()
+            needsSignOutRetry = false
         } catch {
-            message = "Couldn’t remove the saved sign-in. Unlock this iPhone and try signing out again."
+            needsSignOutRetry = true
+            message = "Couldn’t remove the saved sign-in. Unlock this iPhone and retry before closing Milk Tap."
         }
     }
 
