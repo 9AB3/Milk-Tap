@@ -1,5 +1,29 @@
 # From checkout to TestFlight
 
+## Internal TestFlight with Codemagic
+
+To test tracking and reminders without a Mac, use the manual [Codemagic workflow](../codemagic.yaml). The build runs offline with account backup disabled. No Render service or Apple sign-in server key is needed. For a local Xcode build, skip to [Run locally on a Mac](#1-run-locally-on-a-mac).
+
+### One-time setup
+
+1. In [Apple Developer](https://developer.apple.com/account/resources/identifiers/list), use the same team as your distribution certificate. Register or verify these identifiers. Enable **Sign in with Apple** as a primary App ID for the app, even for the offline build. Assign the shared group to both targets.
+
+   | Target | Explicit bundle ID | App Group |
+   | --- | --- | --- |
+   | Milk Tap | `com.spectatore.MilkTap` | `group.com.spectatore.MilkTap` |
+   | Lock Screen widget | `com.spectatore.MilkTap.Widget` | `group.com.spectatore.MilkTap` |
+
+2. In [App Store Connect](https://appstoreconnect.apple.com/apps), create or select **one** iOS app record for Milk Tap using the app bundle ID. The widget ships inside it.
+3. Under [Profiles](https://developer.apple.com/account/resources/profiles/list), create two **App Store Connect** distribution profiles after enabling the capabilities. Select the app ID for one and the widget ID for the other. Use the Apple Distribution certificate already available in your Codemagic team if valid.
+4. In [Codemagic](https://codemagic.io/apps), connect `9AB3/Milk-Tap` to that team and use the repository's `codemagic.yaml`. Confirm the Apple Developer Portal integration called `Codemagic` has permission to upload to Milk Tap. Under **Team settings → Code signing identities → iOS provisioning profiles**, fetch or upload both profiles. Check both have a matching certificate with its private key in Codemagic. Keep credentials out of the repository and restrict signing access to trusted maintainers.
+
+### Run the internal beta
+
+- Start a new build manually. Select the reviewed `feature/milk-tap-ios` branch before merge or `main` after merge. Select **Milk Tap | Internal TestFlight (offline)**. Confirm the revision before starting. Avoid pull request and fork builds with signing access.
+- The workflow uses `PROJECT_BUILD_NUMBER` for both targets. If another uploader has used the same version, set the Codemagic project's next build number above the latest upload. The workflow checks both profiles, the archive's signatures, the shared group and the offline settings before exporting the IPA.
+- After Apple processes the upload, open **App Store Connect → Milk Tap → TestFlight**. Complete any compliance questions, create or select an **Internal Testing** group, add yourself and assign the build if needed. Install through TestFlight and follow the [physical device checks](Verification.md). Use fictional records and remember that deleting the offline app removes its local history.
+- The IPA is restricted to internal testers. The [publishing settings](https://docs.codemagic.io/yaml-publishing/app-store-connect/) upload the build without submitting it for external beta review or App Store review. For an account-enabled release follow sections 3–5 below and upload a separate build.
+
 ## 1. Run locally on a Mac
 
 Install a current release of Xcode with an iOS simulator. The project uses Xcode 16 synchronized groups and targets iPhones running iOS 17 or later. Use the SDK currently required by App Store Connect for distribution.
