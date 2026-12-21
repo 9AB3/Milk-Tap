@@ -158,3 +158,27 @@ def test_delete_requires_fresh_login_revoke_retry_and_cascade(
         )
     recreated, _ = sign_in()
     assert recreated != first_id
+
+
+def test_linked_history_cannot_register_after_deletion(client, provider, sign_in, db):
+    bound, first = sign_in()
+
+    def returning(subject):
+        nonce = client.get("/v1/auth/challenge").json()["nonce"]
+        return client.post(
+            "/v1/auth/apple",
+            json={
+                "nonce": nonce,
+                "authorizationCode": subject,
+                "identityToken": provider.token(subject, nonce=nonce),
+                "expectedAccountID": bound,
+            },
+        )
+
+    assert returning("fictional-user").status_code == 200
+    assert returning("different-user").status_code == 409
+    assert client.delete("/v1/account", headers=first).status_code == 204
+    assert returning("fictional-user").status_code == 409
+    with Session(db) as session:
+        assert session.scalar(select(func.count()).select_from(Account)) == 0
+        assert session.scalar(select(func.count()).select_from(DeviceSession)) == 0

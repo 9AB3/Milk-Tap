@@ -9,6 +9,7 @@ class RequestBody(BaseModel):
 
 
 class AppleLogin(RequestBody):
+    expectedAccountID: UUID | None = None
     identityToken: str = Field(min_length=1, max_length=16384)
     authorizationCode: str = Field(min_length=1, max_length=4096)
     nonce: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")

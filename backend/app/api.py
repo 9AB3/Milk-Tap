@@ -170,27 +170,35 @@ def create_app(engine: Engine, apple: Apple, vault: Vault) -> FastAPI:
         token = secrets.token_urlsafe(32)
         with Session(engine) as db, db.begin():
             db.execute(delete(DeviceSession).where(DeviceSession.expires_at <= now))
-            # Concurrent registrations may race on the unique Apple subject.
-            # INSERT ... ON CONFLICT followed by a row lock handles first use.
-            if engine.dialect.name == "postgresql":
-                from sqlalchemy.dialects.postgresql import insert
-            else:
-                from sqlalchemy.dialects.sqlite import insert
-            account_id = uuid4()
-            db.execute(
-                insert(Account)
-                .values(
-                    id=account_id,
-                    subject_digest=subject_digest,
-                    refresh_token=vault.seal_refresh(account_id, refresh),
+            # A phone with existing bound history is returning, never registering.
+            # A lost deletion response must not create a replacement account.
+            if login.expectedAccountID is None:
+                # Concurrent registrations may race on the unique Apple subject.
+                # INSERT ... ON CONFLICT followed by a row lock handles first use.
+                if engine.dialect.name == "postgresql":
+                    from sqlalchemy.dialects.postgresql import insert
+                else:
+                    from sqlalchemy.dialects.sqlite import insert
+                account_id = uuid4()
+                db.execute(
+                    insert(Account)
+                    .values(
+                        id=account_id,
+                        subject_digest=subject_digest,
+                        refresh_token=vault.seal_refresh(account_id, refresh),
+                    )
+                    .on_conflict_do_nothing(index_elements=[Account.subject_digest])
                 )
-                .on_conflict_do_nothing(index_elements=[Account.subject_digest])
-            )
             account = db.scalars(
                 select(Account)
                 .where(Account.subject_digest == subject_digest)
                 .with_for_update()
-            ).one()
+            ).one_or_none()
+            if account is None or (
+                login.expectedAccountID is not None
+                and account.id != login.expectedAccountID
+            ):
+                raise HTTPException(409, "This history has no matching account.")
             account.refresh_token = vault.seal_refresh(account.id, refresh)
             db.add(
                 DeviceSession(

@@ -7,6 +7,7 @@ struct AppleLogin: Encodable, Sendable {
     let identityToken: String
     let authorizationCode: String
     let nonce: String
+    var expectedAccountID: String? = nil
 }
 
 struct LoginResponse: Decodable, Sendable {
@@ -25,6 +26,7 @@ protocol CloudService: Sendable {
 
 enum ServiceError: Error {
     case unauthorized
+    case accountMismatch
     case reauthenticate
     case unavailable
     case invalidResponse
@@ -138,6 +140,7 @@ struct CloudAPI: CloudService {
         case 200..<300: return data
         case 401: throw ServiceError.unauthorized
         case 403: throw ServiceError.reauthenticate
+        case 409: throw ServiceError.accountMismatch
         case 408, 429, 500...599: throw ServiceError.unavailable
         default: throw ServiceError.rejected
         }

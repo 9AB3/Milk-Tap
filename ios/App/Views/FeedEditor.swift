@@ -71,10 +71,11 @@ struct FeedEditor: View {
                             confirmsDeletion = true
                         }
                         .accessibilityIdentifier("editor.delete")
-                        .confirmationDialog("Delete this feed?", isPresented: $confirmsDeletion, titleVisibility: .visible) {
-                            Button("Delete feed", role: .destructive) { commit(nil) }
-                                .accessibilityIdentifier("editor.confirmDelete")
+                        .alert("Delete this feed?", isPresented: $confirmsDeletion) {
+                            Button("Delete", role: .destructive) { commit(nil) }
                             Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("This feed will be removed from your history and any synced devices.")
                         }
                     }
                     .listRowBackground(Color.milkSurface)

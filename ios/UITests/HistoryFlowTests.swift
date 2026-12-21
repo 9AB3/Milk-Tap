@@ -39,13 +39,10 @@ final class HistoryFlowTests: XCTestCase {
         if !delete.isHittable { app.swipeUp() }
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         delete.tap()
-        // Some system versions expose native action sheets by title only.
-        let confirm = app.buttons["editor.confirmDelete"]
-        if confirm.waitForExistence(timeout: 2) {
-            confirm.tap()
-        } else {
-            app.sheets.buttons["Delete feed"].firstMatch.tap()
-        }
+        // System alerts expose their button label across iOS versions.
+        let confirm = app.buttons["Delete"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
+        confirm.tap()
 
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
         let undo = app.buttons["feed.undo"]

@@ -84,7 +84,9 @@ final class CloudAccount: ObservableObject {
         defer { isBusy = false }
         message = nil
         do {
-            let response = try await api.login(credentials)
+            var login = credentials
+            login.expectedAccountID = try store.read().accountID
+            let response = try await api.login(login)
             let saved = CloudSession(server: api.server, accountID: response.accountID,
                                      appleUser: appleUser, token: response.token)
             do {
@@ -106,8 +108,8 @@ final class CloudAccount: ObservableObject {
             isBusy = false
             onChange?()
             sync()
-        } catch HistoryTransfer.Failure.differentAccount {
-            message = "This history belongs to a different account. Sign in with the original Apple Account or erase this iPhone’s copy first."
+        } catch HistoryTransfer.Failure.differentAccount, ServiceError.accountMismatch {
+            message = "This history is linked to another or deleted account. Use the original Apple Account. Erase this iPhone’s copy only if you no longer need it."
         } catch is KeychainVault.VaultError {
             message = "Couldn’t save your sign-in securely. Unlock this iPhone and try again."
         } catch {
@@ -233,7 +235,7 @@ final class CloudAccount: ObservableObject {
         } catch ServiceError.reauthenticate {
             disconnect("For security, sign in with Apple again, then choose Delete account within 15 minutes.")
         } catch ServiceError.unauthorized {
-            disconnect("Sign in again to confirm whether your account was deleted.")
+            disconnect("The session expired or this account was already deleted. Your local copy remains on this iPhone.")
         } catch {
             message = "Couldn’t confirm account deletion. Check your connection and try again."
         }

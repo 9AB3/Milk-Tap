@@ -21,7 +21,7 @@ final class CloudTests: XCTestCase {
         defer { session.invalidateAndCancel() }
         let api = try XCTUnwrap(CloudAPI(baseURL: "https://example.invalid", session: session))
         let nonce = try await api.challenge()
-        let credentials = AppleLogin(identityToken: "fixture", authorizationCode: "test-code", nonce: nonce)
+        let credentials = AppleLogin(identityToken: "fixture", authorizationCode: "test-code", nonce: nonce, expectedAccountID: "account-one")
         let login = try await api.login(credentials)
         XCTAssertEqual(login.accountID, "account-one")
         let feed = Self.fixture()
@@ -159,6 +159,7 @@ private final class ServerStub: URLProtocol {
         case ("POST", "/v1/auth/apple"):
             XCTAssertNil(auth)
             let fields = try body()
+            XCTAssertEqual(fields["expectedAccountID"] as? String, "account-one")
             XCTAssertEqual(fields["nonce"] as? String, "server-challenge")
             XCTAssertEqual(fields["authorizationCode"] as? String, "test-code")
             XCTAssertEqual(fields["identityToken"] as? String, "fixture")
