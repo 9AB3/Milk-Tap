@@ -1,9 +1,9 @@
 name: Backup API
 on:
   push:
-    paths: ['backend/**', '.github/workflows/api.yml', 'render.yaml']
+    paths: ['backend/**', 'ios/Core/**', 'ios/App/Account/Transport/**', '.github/workflows/api.yml', 'render.yaml']
   pull_request:
-    paths: ['backend/**', '.github/workflows/api.yml', 'render.yaml']
+    paths: ['backend/**', 'ios/Core/**', 'ios/App/Account/Transport/**', '.github/workflows/api.yml', 'render.yaml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -42,6 +42,7 @@ jobs:
       - run: python -m pip check
       - run: ruff check app tests migrations
       - run: ruff format --check app tests migrations
+      - run: swiftc --version
       - run: python -m pytest -q
         env:
           TEST_DATABASE_URL: postgresql://tester@127.0.0.1:5432/milktap_test

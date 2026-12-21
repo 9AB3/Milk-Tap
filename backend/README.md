@@ -15,7 +15,7 @@ ruff format --check app migrations tests
 python -m pytest -q
 ```
 
-The default suite runs the real migrations against temporary SQLite files. It skips one PostgreSQL concurrency test. For the full suite, point `TEST_DATABASE_URL` at a **disposable PostgreSQL database** and rerun pytest. The test role needs permission to create schemas. Each test uses a unique schema, then drops only that schema. Production uses `DATABASE_URL` and enforces PostgreSQL over TLS.
+The default suite runs the real migrations against temporary SQLite files. It skips one PostgreSQL concurrency test. A separate Linux integration test requires Swift 6 on PATH and the full repository. It compiles the production Swift transport and store, sends their exact sync bodies to FastAPI and verifies two-device recovery and deletion. It skips automatically on other platforms or when Swift is unavailable. For the full suite, point `TEST_DATABASE_URL` at a **disposable PostgreSQL database** and rerun pytest. The test role needs permission to create schemas. Each test uses a unique schema, then drops only that schema. Production uses `DATABASE_URL` and enforces PostgreSQL over TLS.
 
 To update dependencies, review changes to the two `.in` files and regenerate both locks with the same Python version. Review the pinned diff and run both suites before deployment.
 
