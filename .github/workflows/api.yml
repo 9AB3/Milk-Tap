@@ -1,0 +1,47 @@
+name: Backup API
+on:
+  push:
+    paths: ['backend/**', '.github/workflows/api.yml', 'render.yaml']
+  pull_request:
+    paths: ['backend/**', '.github/workflows/api.yml', 'render.yaml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: api-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tester
+          POSTGRES_DB: milktap_test
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tester -d milktap_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip check
+      - run: ruff check app tests migrations
+      - run: ruff format --check app tests migrations
+      - run: python -m pytest -q
+        env:
+          TEST_DATABASE_URL: postgresql://tester@127.0.0.1:5432/milktap_test
