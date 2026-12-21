@@ -17,3 +17,17 @@ sys.exit("Install an iOS 17+ iPhone simulator in Xcode.")
 ')}
 xcodebuild -project ios/MilkTap.xcodeproj -scheme MilkTap -configuration Debug \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
+
+# The CI runner is disposable. Only capture a fresh, isolated, synthetic history.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  mkdir -p "$RUNNER_TEMP/milk-tap-screens"
+  export SIMCTL_CHILD_MILK_TAP_UI_TEST="$(uuidgen)"
+  export SIMCTL_CHILD_MILK_TAP_SCREENSHOTS=1
+  xcrun simctl bootstatus "$device" -b
+  xcrun simctl launch --terminate-running-process "$device" com.spectatore.MilkTap
+  for appearance in light dark; do
+    xcrun simctl ui "$device" appearance "$appearance"
+    sleep 3
+    xcrun simctl io "$device" screenshot "$RUNNER_TEMP/milk-tap-screens/$appearance.png"
+  done
+fi

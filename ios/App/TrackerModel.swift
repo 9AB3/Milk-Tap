@@ -49,7 +49,23 @@ final class TrackerModel: ObservableObject {
     @discardableResult
     func perform(_ action: TrackerAction) -> Bool {
         do {
-            state = try store.update { try $0.apply(action) }
+            let displayed = state
+            state = try store.update { current in
+                // A network response may already have committed while its
+                // main-actor callback is waiting behind this button action.
+                let editedID: UUID?
+                switch action {
+                case .save(let feed): editedID = feed.id
+                case .delete(let id): editedID = id
+                default: editedID = nil
+                }
+                if let id = editedID {
+                    guard current.accountID == displayed.accountID,
+                          current.mutationID(for: id) == displayed.mutationID(for: id)
+                    else { throw TrackerError.historyChanged }
+                }
+                try current.apply(action)
+            }
             reconcile()
             switch action {
             case .save, .delete, .stop: cloud.sync()
@@ -64,6 +80,9 @@ final class TrackerModel: ObservableObject {
     }
 
     private func reconcile() {
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["MILK_TAP_UI_TEST"] != nil { return }
+        #endif
         SharedTracker.refreshWidget()
         Task {
             do {

@@ -116,7 +116,7 @@ struct FeedEditor: View {
         let side = index.isMultiple(of: 2) ? draft.firstSide.opposite : draft.firstSide
         return VStack(alignment: .leading) {
             HStack {
-                Text("Switch to \(side.displayName)")
+                Text("Switch \(index + 1) to \(side.displayName)")
                 Spacer()
                 Button(role: .destructive) {
                     draft.switches.removeAll { $0.id == id }
@@ -127,14 +127,20 @@ struct FeedEditor: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Remove switch \(index + 1)")
             }
-            timeField("Switch \(index + 1)", date: point.time)
+            timeField("Switch \(index + 1)", date: point.time, showTitle: false)
         }
     }
 
     @ViewBuilder
-    private func timeField(_ label: String, date: Binding<Date>) -> some View {
-        DatePicker(label, selection: date, displayedComponents: [.date, .hourAndMinute])
-            .datePickerStyle(.compact)
+    private func timeField(_ label: String, date: Binding<Date>, showTitle: Bool = true) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showTitle { Text(label) }
+            DatePicker(label, selection: date, displayedComponents: [.date, .hourAndMinute])
+                .datePickerStyle(.compact)
+                .labelsHidden()
+                .accessibilityLabel(label)
+        }
+        .padding(.vertical, 4)
         if showSeconds {
             let seconds = Binding<Int>(
                 get: { Calendar.current.component(.second, from: date.wrappedValue) },

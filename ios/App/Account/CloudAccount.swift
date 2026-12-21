@@ -28,13 +28,21 @@ final class CloudAccount: ObservableObject {
 
     init(store: TrackerStore, api: (any CloudService)? = CloudAPI(), vault: any SessionVault = KeychainVault()) {
         self.store = store
-        self.api = api
         self.vault = vault
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.environment["MILK_TAP_UI_TEST"] != nil {
+            // A temporary UI-test store must not clear a simulator login.
+            self.api = nil
+            return
+        }
+        #endif
+        self.api = api
         restore()
         revocationObserver = NotificationCenter.default.publisher(
             for: ASAuthorizationAppleIDProvider.credentialRevokedNotification
         ).receive(on: RunLoop.main).sink { [weak self] _ in
-            self?.disconnect("Apple sign-in was revoked. Your history is still on this iPhone.")
+            guard let self, signedIn else { return }
+            disconnect("Apple sign-in was revoked. Your history is still on this iPhone.")
         }
     }
 
@@ -43,7 +51,7 @@ final class CloudAccount: ObservableObject {
             let boundID = try store.read().accountID
             hasLocalBinding = boundID != nil
             needsUnlock = false
-            guard let saved = try vault.read() else { return }
+            guard api != nil, let saved = try vault.read() else { return }
             // Keychain items can survive app deletion. Never attach a fresh
             // local history to an old login or send a token to another server.
             guard saved.accountID == boundID, saved.server == api?.server else {
@@ -186,7 +194,7 @@ final class CloudAccount: ObservableObject {
         do {
             try vault.remove()
         } catch {
-            message = "Couldn’t remove the saved sign-in. Unlock your iPhone and erase the local copy to clear it."
+            message = "Couldn’t remove the saved sign-in. Unlock this iPhone and try signing out again."
         }
     }
 

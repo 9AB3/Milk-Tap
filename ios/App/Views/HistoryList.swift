@@ -25,7 +25,8 @@ struct HistoryList: View {
             .frame(maxWidth: .infinity)
             .background(Color.milkSurface, in: RoundedRectangle(cornerRadius: 22))
         } else {
-            let days = Dictionary(grouping: feeds) { Calendar.current.startOfDay(for: $0.start) }
+            let calendar = Calendar.current
+            let days = Dictionary(grouping: feeds) { calendar.startOfDay(for: $0.start) }
             ForEach(days.keys.sorted(by: >), id: \.self) { day in
                 Section {
                     ForEach(days[day] ?? []) { feed in

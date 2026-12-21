@@ -44,6 +44,9 @@ private struct LaunchView: View {
                 // UI tests never delete or modify the shared tracker.
                 store = TrackerStore(fileURL: FileManager.default.temporaryDirectory
                     .appendingPathComponent(runID.uuidString).appendingPathComponent("tracker.json"))
+                if ProcessInfo.processInfo.environment["MILK_TAP_SCREENSHOTS"] == "1" {
+                    try DemoHistory.populate(store)
+                }
             } else {
                 store = try SharedTracker.open()
             }

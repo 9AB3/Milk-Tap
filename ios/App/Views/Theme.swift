@@ -8,7 +8,7 @@ extension Color {
     static let milkSecondary = milkColor(0x536358, 0xB4BFB6)
     static let milkSage = milkColor(0x426851, 0xA0C8AD)
     static let milkTint = milkColor(0xE3ECE2, 0x25382E)
-    static let milkRose = milkColor(0x995765, 0xE6AFB7)
+    static let milkRose = milkColor(0x985463, 0xE6AFB7)
     static let milkPetal = milkColor(0xF5E2E2, 0x452F35)
 
     private static func milkColor(_ light: Int, _ dark: Int) -> Color {

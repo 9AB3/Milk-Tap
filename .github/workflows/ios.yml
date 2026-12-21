@@ -21,3 +21,9 @@ jobs:
       - run: xcodebuild -version
       - run: swift test --package-path ios
       - run: scripts/test-ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iPhone-screens
+          path: ${{ runner.temp }}/milk-tap-screens/*.png
+          if-no-files-found: error
+          retention-days: 7

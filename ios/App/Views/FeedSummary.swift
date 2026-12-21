@@ -9,93 +9,8 @@ struct FeedSummary: View {
     var body: some View {
         TimelineView(.everyMinute) { timeline in
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 7) {
-                    if let active = model.state.active {
-                        HStack {
-                            Text("Feeding on the \(active.side.rawValue)")
-                                .font(.headline)
-                            Spacer()
-                            Button {
-                                discardRevision = active.revision
-                            } label: {
-                                Image(systemName: "trash")
-                                    .frame(width: 44, height: 44)
-                            }
-                            .accessibilityLabel("Discard active feed")
-                            .accessibilityIdentifier("feed.discard")
-                            .confirmationDialog("Discard this feed without saving?", isPresented: Binding(
-                                get: { discardRevision != nil }, set: { if !$0 { discardRevision = nil } }
-                            ), titleVisibility: .visible) {
-                                if let revision = discardRevision {
-                                    Button("Discard feed", role: .destructive) {
-                                        model.perform(.discard(revision))
-                                    }
-                                }
-                                Button("Keep feeding", role: .cancel) {}
-                            }
-                        }
-                        Text(active.start, style: .timer)
-                            .font(.system(.largeTitle, design: .rounded, weight: .semibold))
-                            .monospacedDigit()
-                            .accessibilityLabel("Total feeding time")
-                            .accessibilityValue(Text(active.start, style: .timer))
-                        Text("Started at \(FeedFormat.time(active.start))")
-                            .font(.subheadline)
-                        if !active.segments.isEmpty {
-                            Text("\(active.side.displayName) since \(FeedFormat.time(active.sideStart))")
-                                .font(.subheadline)
-                        }
-                    } else if let last {
-                        Text("Last feed ended on the \(last.lastSide.rawValue)")
-                            .font(.headline)
-                        Text(since(last.end, now: timeline.date))
-                            .font(.system(.largeTitle, design: .serif, weight: .medium))
-                        Text("\(FeedFormat.duration(last.duration)) · Ended at \(FeedFormat.time(last.end))")
-                            .font(.subheadline)
-                    } else {
-                        Text("Ready to feed")
-                            .font(.system(.largeTitle, design: .serif, weight: .medium))
-                        Text("Tap Left or Right to start the timer.")
-                            .font(.body)
-                    }
-                }
-                .foregroundStyle(Color.milkInk)
-                .padding(22)
-                .frame(maxWidth: .infinity, minHeight: 144, alignment: .leading)
-                .background(alignment: .bottomTrailing) {
-                    Sprig().frame(width: 105, height: 144).accessibilityHidden(true)
-                }
-
-                NavigationLink {
-                    SettingsView(model: model)
-                } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ViewThatFits(in: .horizontal) {
-                            HStack {
-                                reminderLabel
-                                Spacer(minLength: 8)
-                                reminderTime(now: timeline.date)
-                            }
-                            VStack(alignment: .leading, spacing: 6) {
-                                reminderLabel
-                                reminderTime(now: timeline.date)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        if let warning = reminderWarning {
-                            Label(warning, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(Color.milkRose)
-                                .multilineTextAlignment(.leading)
-                        }
-                    }
-                    .font(.subheadline)
-                    .foregroundStyle(Color.milkInk)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
-                    .background(Color.milkSurface)
-                }
-                .accessibilityHint("Opens settings")
-                .accessibilityIdentifier("home.reminder")
+                status(now: timeline.date)
+                reminder(now: timeline.date)
             }
         }
         .background(LinearGradient(
@@ -104,6 +19,105 @@ struct FeedSummary: View {
         ))
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .shadow(color: Color.milkInk.opacity(0.045), radius: 10, y: 3)
+    }
+
+    @ViewBuilder
+    private func status(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let active = model.state.active {
+                activeStatus(active)
+            } else if let last {
+                Text("Last feed ended on the \(last.lastSide.rawValue)")
+                    .font(.headline)
+                Text(since(last.end, now: now))
+                    .font(.system(.largeTitle, design: .serif, weight: .medium))
+                Text("\(FeedFormat.duration(last.duration)) · Ended at \(FeedFormat.time(last.end))")
+                    .font(.subheadline)
+            } else {
+                Text("Ready to feed")
+                    .font(.system(.largeTitle, design: .serif, weight: .medium))
+                Text("Tap Left or Right to start the timer.")
+                    .font(.body)
+            }
+        }
+        .foregroundStyle(Color.milkInk)
+        .padding(22)
+        .frame(maxWidth: .infinity, minHeight: 144, alignment: .leading)
+        .background(alignment: .bottomTrailing) {
+            Sprig().frame(width: 105, height: 144).accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private func activeStatus(_ active: ActiveFeed) -> some View {
+        HStack {
+            Text("Feeding on the \(active.side.rawValue)")
+                .font(.headline)
+            Spacer()
+            Button {
+                discardRevision = active.revision
+            } label: {
+                Image(systemName: "trash")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Discard active feed")
+            .accessibilityIdentifier("feed.discard")
+            .confirmationDialog("Discard this feed without saving?", isPresented: Binding(
+                get: { discardRevision != nil }, set: { if !$0 { discardRevision = nil } }
+            ), titleVisibility: .visible) {
+                if let revision = discardRevision {
+                    Button("Discard feed", role: .destructive) {
+                        model.perform(.discard(revision))
+                    }
+                }
+                Button("Keep feeding", role: .cancel) {}
+            }
+        }
+        Text(active.start, style: .timer)
+            .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+            .monospacedDigit()
+            .accessibilityLabel("Total feeding time")
+            .accessibilityValue(Text(active.start, style: .timer))
+        Text("Started at \(FeedFormat.time(active.start))")
+            .font(.subheadline)
+        if !active.segments.isEmpty {
+            Text("\(active.side.displayName) since \(FeedFormat.time(active.sideStart))")
+                .font(.subheadline)
+        }
+    }
+
+    @ViewBuilder
+    private func reminder(now: Date) -> some View {
+        NavigationLink {
+            SettingsView(model: model)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        reminderLabel
+                        Spacer(minLength: 8)
+                        reminderTime(now: now)
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        reminderLabel
+                        reminderTime(now: now)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let warning = reminderWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.milkRose)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(Color.milkInk)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 16)
+            .background(Color.milkSurface)
+        }
+        .accessibilityHint("Opens settings")
+        .accessibilityIdentifier("home.reminder")
     }
 
     private var reminderLabel: some View {
@@ -132,8 +146,8 @@ struct FeedSummary: View {
         guard model.state.active == nil else { return "After this feed" }
         guard last != nil else { return "After first feed" }
         guard let next = model.state.nextReminder(now: now) else { return "None scheduled" }
-        if Calendar.current.isDate(next, inSameDayAs: now) { return FeedFormat.time(next) }
-        return next.formatted(date: .abbreviated, time: .shortened)
+        let sameDay = Calendar.current.isDate(next, inSameDayAs: now)
+        return next.formatted(date: sameDay ? .omitted : .abbreviated, time: .standard)
     }
 
     private func since(_ date: Date, now: Date) -> String {

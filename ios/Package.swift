@@ -11,8 +11,9 @@ let package = Package(
             name: "MilkCore", path: ".",
             exclude: [
                 "App/Account/AccountView.swift", "App/Account/SessionVault.swift", "App/Account/CloudAccount.swift",
-                "App/MilkTapApp.swift", "App/TrackerModel.swift", "App/Views",
-                "AppTests", "Config", "CoreTests", "Shared", "Widget", "scripts"
+                "App/Assets.xcassets", "App/DemoHistory.swift", "App/MilkTapApp.swift", "App/SettingsView.swift",
+                "App/TrackerModel.swift", "App/Views",
+                "AppTests", "Config", "CoreTests", "Shared", "UITests", "Widget", "scripts"
             ],
             sources: ["Core", "App/Account/Transport"]
         ),

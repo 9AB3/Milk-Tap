@@ -16,13 +16,14 @@ struct Preferences: Codable, Equatable, Sendable {
 }
 
 enum TrackerError: Error, Equatable, LocalizedError {
-    case alreadyRunning, staleTimer, missingFeed, invalidDuration, invalidSegments
+    case alreadyRunning, staleTimer, historyChanged, missingFeed, invalidDuration, invalidSegments
     case futureFeed, tooManySegments, invalidInterval, unreadableRecords, storageUnavailable, invalidSync
 
     var errorDescription: String? {
         switch self {
         case .alreadyRunning: return "A feed is already in progress."
         case .staleTimer: return "The timer changed. Check the current side and try again."
+        case .historyChanged: return "This feed changed on another device. Check your history and try again."
         case .missingFeed: return "That feed is no longer in your history."
         case .invalidDuration: return "Each side must end after it starts. Check the times and your iPhone clock."
         case .invalidSegments: return "Choose a starting side and keep the switches in order with no gaps."
