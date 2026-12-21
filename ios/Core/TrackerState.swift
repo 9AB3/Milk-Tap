@@ -40,6 +40,7 @@ enum TrackerAction: Equatable, Sendable {
     case start(Side)
     case switchSide(UUID)
     case stop(UUID)
+    case discard(UUID)
     case save(Feed)
     case delete(UUID)
     case settings(Preferences)
@@ -53,6 +54,7 @@ struct TrackerState: Codable, Equatable, Sendable {
 
     var feeds: [Feed] { history.feeds }
     var pendingChanges: [FeedChange] { history.pendingChanges }
+    func mutationID(for feedID: UUID) -> UUID? { history.mutationID(for: feedID) }
 
     func nextReminder(now: Date = Date()) -> Date? {
         guard settings.remindersEnabled, active == nil, let latest = feeds.first else { return nil }
@@ -75,6 +77,9 @@ struct TrackerState: Codable, Equatable, Sendable {
             guard let current = active, current.revision == revision else { throw TrackerError.staleTimer }
             let finished = try current.completed(at: now)
             history.save(finished)
+            active = nil
+        case let .discard(revision):
+            guard active?.revision == revision else { throw TrackerError.staleTimer }
             active = nil
         case let .save(feed):
             try feed.validate()

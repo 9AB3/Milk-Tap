@@ -26,6 +26,28 @@ struct RemoteFeed: Codable, Equatable, Sendable {
     let segments: [Segment]?
 }
 
+extension RemoteFeed {
+    // Require the key even for a deletion. A malformed or incomplete response
+    // must never silently convert an existing feed into a tombstone.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        mutationID = try container.decode(UUID.self, forKey: .mutationID)
+        version = try container.decode(Int.self, forKey: .version)
+        segments = try container.decode([Segment]?.self, forKey: .segments)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(mutationID, forKey: .mutationID)
+        try container.encode(version, forKey: .version)
+        try container.encode(segments, forKey: .segments)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, mutationID, version, segments }
+}
+
 struct FeedHistory: Codable, Equatable, Sendable {
     private struct Record: Codable, Equatable, Sendable {
         let mutationID: UUID
@@ -39,6 +61,8 @@ struct FeedHistory: Codable, Equatable, Sendable {
     }
 
     private var records: [UUID: Record] = [:]
+
+    func mutationID(for feedID: UUID) -> UUID? { records[feedID]?.mutationID }
 
     var feeds: [Feed] {
         records.compactMap { id, record in
@@ -92,7 +116,7 @@ struct FeedHistory: Codable, Equatable, Sendable {
             }
         }
 
-        let attempted = Set(submitted.map(\.id))
+        let attempted = Dictionary(submitted.map { ($0.id, $0.mutationID) }, uniquingKeysWith: { first, _ in first })
         var conflict = false
         for row in rows {
             if var local = records[row.id] {
@@ -104,7 +128,7 @@ struct FeedHistory: Codable, Equatable, Sendable {
                         records[row.id] = local
                         continue
                     }
-                    guard attempted.contains(row.id) else { continue }
+                    guard attempted[row.id] == local.mutationID else { continue }
                     conflict = true
                 }
             }

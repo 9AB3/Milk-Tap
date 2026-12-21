@@ -1,0 +1,7 @@
+// Copy this file to Local.xcconfig. Use the same team for all targets.
+DEVELOPMENT_TEAM = YOURTEAMID
+MILK_TAP_BUNDLE_ID = com.spectatore.MilkTap
+MILK_TAP_APP_GROUP = group.$(MILK_TAP_BUNDLE_ID)
+
+// Leave blank to run offline. The empty expansion prevents // starting a comment.
+// MILK_TAP_API_BASE_URL = https:/$()/milk-tap.example.com

@@ -24,8 +24,10 @@ struct TrackerStore: Sendable {
     @discardableResult
     func update(_ body: (inout TrackerState) throws -> Void) throws -> TrackerState {
         try withLock {
-            var state = try load()
+            let before = try load()
+            var state = before
             try body(&state)
+            guard state != before else { return before }
             try state.validate()
             try write(state)
             return state
