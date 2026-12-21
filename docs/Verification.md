@@ -17,8 +17,8 @@ The Swift integration test substitutes the network connection and uses simulated
 ## Recorded results
 
 - Swift 6.1.2 on Linux passed all 19 portable tests with complete concurrency checks and warnings treated as errors. The [first Xcode run](https://github.com/9AB3/Milk-Tap/actions/runs/50786337277) passed those 19 tests on macOS, two app tests and the offline simulator relaunch and undo test.
-- The [expanded iPhone workflow](https://github.com/9AB3/Milk-Tap/actions/runs/50787247307) compiled the unsigned Release app and embedded extension for generic iOS hardware. A signed archive and device checks are still required.
-- The [API workflow](https://github.com/9AB3/Milk-Tap/actions/runs/50787627828) passed 33 tests with PostgreSQL 16, including the cross-language sync probe. The same suite passed locally against PostgreSQL 16.2. Ruff lint and format checks passed.
+- The unsigned Release app and embedded extension compiled for generic iOS hardware. An initial expanded UI test could not locate the deletion confirmation. The revised editor uses a distinct Delete button in a native alert. Check the [latest iPhone run](https://github.com/9AB3/Milk-Tap/actions/workflows/ios.yml) for the full simulator result. A signed archive and device checks are still required.
+- The [API workflow](https://github.com/9AB3/Milk-Tap/actions/runs/50788433851) passed 34 tests with PostgreSQL 16, including the cross-language sync probe and protection against accidental registration after deletion. The same suite passed locally against PostgreSQL 16.2. Ruff lint and format checks passed.
 - A local Uvicorn smoke test used temporary signing and encryption keys and an isolated PostgreSQL instance. Alembic upgraded twice successfully. Health returned 200 with caching disabled. An unauthenticated sync returned 401. This check did not contact Apple's token endpoints or a hosted Render instance.
 
 ## Manual sign-off on a physical iPhone

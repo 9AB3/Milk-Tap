@@ -15,7 +15,7 @@ for runtime in sorted(devices, reverse=True):
             sys.exit(0)
 sys.exit("Install an iOS 17+ iPhone simulator in Xcode.")
 ')}
-xcodebuild -quiet -project ios/MilkTap.xcodeproj -scheme MilkTap -configuration Debug \
+xcodebuild -project ios/MilkTap.xcodeproj -scheme MilkTap -configuration Debug \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
 
 # The CI runner is disposable. Only capture a fresh, isolated, synthetic history.

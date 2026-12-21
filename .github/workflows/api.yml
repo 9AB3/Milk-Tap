@@ -1,6 +1,7 @@
 name: Backup API
 on:
   push:
+    branches: [main]
     paths: ['backend/**', 'ios/Core/**', 'ios/App/Account/Transport/**', '.github/workflows/api.yml', 'render.yaml']
   pull_request:
     paths: ['backend/**', 'ios/Core/**', 'ios/App/Account/Transport/**', '.github/workflows/api.yml', 'render.yaml']
@@ -8,7 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: api-${{ github.event.pull_request.head.sha || github.sha }}
+  group: api-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   integration:
@@ -30,10 +31,10 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           cache: pip
