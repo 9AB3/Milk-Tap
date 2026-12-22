@@ -20,8 +20,11 @@ final class PartnerConsentTests: XCTestCase {
         if !enable.waitForExistence(timeout: 4) || !enable.isHittable { app.swipeUp() }
         XCTAssertTrue(enable.waitForExistence(timeout: 5))
         enable.tap()
-        XCTAssertTrue(app.buttons["Keep offline"].waitForExistence(timeout: 5))
-        app.buttons["Keep offline"].tap()
+        let decline = app.buttons["sharing.decline"].firstMatch
+        XCTAssertTrue(decline.waitForExistence(timeout: 8))
+        XCTAssertEqual(decline.label, "Keep offline")
+        XCTAssertFalse(app.buttons["sharing.confirm"].isEnabled)
+        decline.tap()
         XCTAssertFalse(app.textFields["sharing.contact"].exists)
         XCTAssertTrue(enable.waitForExistence(timeout: 5))
         app.terminate()

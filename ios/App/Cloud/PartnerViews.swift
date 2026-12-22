@@ -26,15 +26,50 @@ private struct SyncConsent: ViewModifier {
     @Binding var reviewing: Bool
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("Store feeding history in iCloud?", isPresented: $reviewing,
-                                   titleVisibility: .visible) {
-            Button("Enable sync") { model.cloud.enable(snapshot: model.state) }
-                .disabled(!model.cloud.configured || model.cloud.busy)
-            Button("Keep offline", role: .cancel) {}
-        } message: {
-            Text(model.state.binding?.shared == true
-                 ? "Resume syncing this shared history and pending changes to your partner’s iCloud. Both of you can see and change shared feeds. Your original log stays separate."
-                 : "This uploads past and future feeds, times, breast sides, durations, active timers, edits and deletions to your Apple Account. It combines them with your existing iCloud history. A connected partner can read, change, export and delete feeds. Your reminder and display settings stay on this iPhone.")
+        content.sheet(isPresented: $reviewing) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        Label("Store feeding history in iCloud?", systemImage: "icloud")
+                            .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        if model.state.binding?.shared == true {
+                            Text("Resume syncing this shared history and pending changes to your partner’s iCloud. Your original log stays separate.")
+                        } else {
+                            Text("Your Apple Account will store all past and future feeds, start and finish times, breast sides, durations, active timers, edits and deletions.")
+                            Text("Sync combines this phone’s log with your existing iCloud history. If someone already has access, you’ll confirm before sharing with them.")
+                        }
+                        Text("A connected partner can read, edit, export and delete shared feeds. Your reminders and display settings stay on this iPhone.")
+                        Text("Pausing sync keeps existing iCloud records and partner access. You can end access in Manage Sharing.")
+                            .font(.subheadline).foregroundStyle(Color.milkSecondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(22)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    VStack(spacing: 8) {
+                        Button {
+                            reviewing = false
+                            model.cloud.enable(snapshot: model.state)
+                        } label: {
+                            Text("Enable sync").font(.headline)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.cloud.configured || model.cloud.busy)
+                        .accessibilityIdentifier("sharing.confirm")
+                        Button("Keep offline") { reviewing = false }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("sharing.decline")
+                    }
+                    .padding(.horizontal, 22).padding(.vertical, 10)
+                    .background(Color.milkBackground)
+                }
+                .background(Color.milkBackground)
+                .navigationTitle("iCloud sync")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+            .tint(.milkSage)
         }
     }
 }

@@ -188,7 +188,10 @@ final class CloudBoundaryTests: XCTestCase {
         XCTAssertTrue(CloudCoordinator.message(CloudFailure.removed).contains("Sharing has ended"))
         XCTAssertTrue(CloudCoordinator.message(CloudFailure.privateZoneMissing).contains("Local feeds are safe"))
         XCTAssertTrue(CloudCoordinator.message(CloudFailure.invalidInvitation).contains("private invitation"))
-        XCTAssertTrue(CloudCoordinator.message(CloudFailure.invalidRecord).contains("validated"))
+        let invalid = CloudCoordinator.message(CloudFailure.invalidRecord)
+        XCTAssertTrue(invalid.contains("Sync failed"))
+        XCTAssertTrue(invalid.contains("couldn’t be verified"))
+        XCTAssertTrue(invalid.contains("Sync Now"))
         XCTAssertEqual(CloudCoordinator.message(TrackerError.historyChanged),
                        TrackerError.historyChanged.localizedDescription)
     }
