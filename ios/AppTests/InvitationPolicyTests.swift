@@ -27,6 +27,36 @@ final class InvitationPolicyTests: XCTestCase {
         }
     }
 
+    func testSampleInvitationCreationHasNoPublicAccessAndRejectsTheLabZone() throws {
+        let scope = CloudConfiguration.productionSamples
+        let zone = CKRecordZone.ID(zoneName: scope.zoneName, ownerName: CKCurrentUserDefaultName)
+        let share = CloudKitZone.makeInvitation(zone: zone, samples: true)
+        XCTAssertEqual(share.publicPermission, .none)
+        XCTAssertEqual(share.recordID.recordName, CKRecordNameZoneWideShare)
+        let policy = InvitationPolicy(containerID: CloudConfiguration.containerID, shareID: share.recordID,
+                                      publicPermission: share.publicPermission, role: .privateUser,
+                                      permission: .readWrite, status: .pending, owner: "fictionalOwner")
+        XCTAssertEqual(try policy.verify(expectedContainer: CloudConfiguration.containerID,
+                                         expectedZone: scope.zoneName), "fictionalOwner")
+        XCTAssertThrowsError(try policy.verify(expectedContainer: CloudConfiguration.containerID,
+                                                expectedZone: CloudConfiguration.labZone))
+    }
+
+    @MainActor
+    func testColdLaunchWarmSceneApplicationAndPastedInvitationWaitForReview() async {
+        let inbox = CloudInbox<String>(configuration: .productionSamples)
+        let offline = CloudInbox<String>(configuration: .offline)
+        for route in [InvitationSource.coldLaunch, .runningScene, .application, .pastedLink] {
+            inbox.receive("invitation", via: route)
+            offline.receive("invitation", via: route)
+            XCTAssertNil(offline.pending)
+            XCTAssertEqual(inbox.source, route)
+            XCTAssertEqual(inbox.pending, "invitation")
+            inbox.pending = nil
+            XCTAssertNil(inbox.pending)
+        }
+    }
+
     func testPastedLinksAreConfinedToICloudAndNeverBecomeProofOfAccess() {
         XCTAssertNotNil(InvitationPolicy.privateURL(" https://www.icloud.com/share/fictional \n"))
         for input in ["", "https://malicious.example", "http://www.icloud.com/abc", "https://noticloud.com/abc",

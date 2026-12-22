@@ -1,11 +1,8 @@
-#if DEBUG
 import CloudKit
 import Foundation
 
-// Compiled in Debug only, including unsigned tests. A signed lab build additionally
-// needs the matching Debug flag, container and isolated App Group file.
 enum CloudFailure: Error {
-    case signedOut, unavailable, wrongAccount, removed, privateZoneMissing
+    case ineligible, signedOut, unavailable, wrongAccount, removed, privateZoneMissing
     case invalidInvitation, alreadySharing, interrupted, conflict, invalidRecord
 }
 
@@ -33,12 +30,23 @@ protocol ZoneTransport {
 }
 
 struct CloudKitZone: ZoneTransport {
-    static let family = "MilkTapFamilyV1"
+    static let family = CloudConfiguration.labZone
     static let recordType = "MilkTapSession"
     static let headType = "MilkTapHead"
     let container: CKContainer
     let binding: SyncBinding
     let store: TrackerStore
+    let configuration: CloudConfiguration
+
+    init(container: CKContainer, binding: SyncBinding, store: TrackerStore) throws {
+        let config = CloudConfiguration.current
+        try config.authorize(store, binding: binding)
+        guard container.containerIdentifier == CloudConfiguration.containerID else { throw CloudFailure.ineligible }
+        self.configuration = config
+        self.container = container
+        self.binding = binding
+        self.store = store
+    }
 
     var db: CKDatabase {
         binding.shared ? container.sharedCloudDatabase : container.privateCloudDatabase
@@ -104,10 +112,22 @@ struct CloudKitZone: ZoneTransport {
             do { values[key] = try item.get() }
             catch let error as CKError where error.code == .unknownItem { continue }
         }
+        try configuration.check(try values.values.filter { $0.recordType == Self.recordType }.map(Self.decode))
         return values
     }
 
     func saveAtomically(_ records: [CKRecord]) async throws {
+        // The network boundary rechecks the actual records and the current
+        // binding. A valid container or an iCloud account is never consent.
+        try configuration.authorize(store, binding: binding)
+        try configuration.check(try records.compactMap { record in
+            guard record.recordID.zoneID == zone else { throw CloudFailure.ineligible }
+            if record.recordType == Self.headType && record.recordID.recordName == "current" { return nil }
+            return try Self.decode(record)
+        })
+        let state = try store.read()
+        guard state.syncEnabled, state.binding == binding else { throw CloudFailure.interrupted }
+        try Task.checkCancellation()
         let result = try await db.modifyRecords(saving: records, deleting: [],
                                                 savePolicy: .ifServerRecordUnchanged, atomically: true)
         for record in records {
@@ -130,6 +150,7 @@ struct CloudKitZone: ZoneTransport {
             throw CloudFailure.removed
         }
         let data = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
+        try configuration.check(rows)
         return ZonePage(rows: rows, token: data, more: page.moreComing)
     }
 }
@@ -156,6 +177,7 @@ struct ZoneExchange {
             try Task.checkCancellation()
             do {
                 let page = try await transport.changes(since: token)
+                if store.samples { try CloudConfiguration.productionSamples.check(page.rows) }
                 try await transport.verifyAccount()
                 try store.update { state in
                     guard state.binding == binding, state.syncEnabled else { throw CloudFailure.interrupted }
@@ -183,14 +205,18 @@ struct ZoneExchange {
         var remote = try await transport.readRecords([headID] + Array(keys))
         let head = remote.removeValue(forKey: headID) ?? CKRecord(recordType: CloudKitZone.headType, recordID: headID)
         guard head.recordType == CloudKitZone.headType else { throw CloudFailure.invalidRecord }
-        if let pointer = head["activeID"] as? String, let active = UUID(uuidString: pointer),
-           !keys.contains(recordID(active)) {
+        if let pointer = head["activeID"] {
+            guard let text = pointer as? String, let active = UUID(uuidString: text),
+                  !store.samples || SampleClock.day(of: active) != nil else { throw CloudFailure.invalidRecord }
             let key = recordID(active)
-            guard let current = try await transport.readRecords([key])[key] else { throw CloudFailure.invalidRecord }
-            remote[key] = current
+            if !keys.contains(key) {
+                guard let current = try await transport.readRecords([key])[key] else { throw CloudFailure.invalidRecord }
+                remote[key] = current
+            }
         }
 
         let others = try remote.values.map(CloudKitZone.decode)
+        if store.samples { try CloudConfiguration.productionSamples.check(others) }
         try await transport.verifyAccount()
         let merged = try store.update { state in
             guard state.binding == binding, state.syncEnabled else { throw CloudFailure.interrupted }
@@ -199,6 +225,7 @@ struct ZoneExchange {
         if !others.isEmpty { await changed() }
         let submitted = merged.pendingChanges.filter { keys.contains(recordID($0.id)) || remote[recordID($0.id)] != nil }
         guard !submitted.isEmpty else { return }
+        if store.samples { try CloudConfiguration.productionSamples.check(submitted) }
         let writes: [CKRecord] = try submitted.map { value in
             let id = recordID(value.id)
             let record = remote[id] ?? CKRecord(recordType: CloudKitZone.recordType, recordID: id)
@@ -257,4 +284,3 @@ struct ZoneExchange {
         await changed()
     }
 }
-#endif

@@ -134,8 +134,6 @@ private struct Dashboard: View {
         } message: {
             Text("Anyone nearby may see the last side and time since the feed started. For shared feeds this also allows active timer details. You can change this in Settings.")
         }
-        #if DEBUG
         .modifier(InvitationPresenter(model: model))
-        #endif
     }
 }

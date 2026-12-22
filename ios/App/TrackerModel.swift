@@ -15,20 +15,49 @@ final class TrackerModel: ObservableObject {
     let cloud: CloudCoordinator
     @Published private(set) var readable = true
     private static var current: TrackerModel?
+    private static var sampleInstance: TrackerModel?
+    @Published private(set) var samples: TrackerModel?
+
+    var sharingModel: TrackerModel? {
+        if store.samples || SharedTracker.isCloudLab { return self }
+        return samples
+    }
+
+    static func sharingTarget() throws -> TrackerModel {
+        if SharedTracker.isCloudLab { return try shared(SharedTracker.open()) }
+        return try shared(SharedTracker.openSamples())
+    }
+
 
     static func shared(_ store: TrackerStore) throws -> TrackerModel {
-        if let current, current.store.fileURL == store.fileURL {
-            current.reload()
-            return current
+        let existing = store.samples ? sampleInstance : current
+        if let existing, existing.store.fileURL == store.fileURL {
+            existing.reload()
+            return existing
         }
         let opened = try TrackerModel(store: store)
-        current = opened
+        if store.samples { sampleInstance = opened }
+        else {
+            current = opened
+            opened.attachSamples()
+        }
         return opened
+    }
+
+    private func attachSamples() {
+        guard !store.samples, SharedTracker.samplesAvailable, samples == nil else { return }
+        // Failure in the exercise must never block access to personal data.
+        samples = try? Self.sharingTarget()
+    }
+
+    static func sampleIntentDidCommit(_ store: TrackerStore) async {
+        guard store.samples, let model = try? shared(store) else { return }
+        model.cloud.request()
     }
 
     static func intentDidCommit(_ store: TrackerStore) async {
         // LiveActivityIntent can launch the app without a scene.
-        guard let model = try? shared(store) else { return }
+        guard !store.samples, let model = try? shared(store) else { return }
         model.cloud.request()
     }
 
@@ -37,7 +66,7 @@ final class TrackerModel: ObservableObject {
         state = try store.read()
         cloud = CloudCoordinator(store: store)
         cloud.onChange = { [weak self] in self?.reload() }
-        guard SharedTracker.isCloudLab else { return }
+        guard cloud.configured else { return }
         monitor.pathUpdateHandler = { [weak self] path in
             if path.status == .satisfied {
                 Task { @MainActor [weak self] in self?.cloud.request() }
@@ -52,7 +81,11 @@ final class TrackerModel: ObservableObject {
         // A widget action can finish while the application is suspended.
         reload(force: true)
         cloud.request()
-        Task { await refreshPermissions() }
+        if !store.samples {
+            attachSamples()
+            samples?.activate()
+            Task { await refreshPermissions() }
+        }
     }
 
     func reload(force: Bool = false) {
@@ -116,7 +149,23 @@ final class TrackerModel: ObservableObject {
         }
     }
 
+    func editSample(_ id: UUID, restore: Bool = false) {
+        guard store.samples else { return }
+        do {
+            try commit {
+                if restore { try $0.restoreSample(id) }
+                else { try $0.editSample(id) }
+            }
+            reconcile()
+            cloud.request()
+        } catch {
+            reload()
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func importFeeds(_ feeds: [Feed]) throws -> Int {
+        guard !store.samples else { throw TrackerError.invalidSync }
         var count = 0
         do {
             try commit { count = try $0.importFeeds(feeds) }
@@ -132,7 +181,11 @@ final class TrackerModel: ObservableObject {
     func enableLiveActivity() {
         guard let id = state.active?.id else { return }
         Task {
-            await FeedActivities.shared.reconcile(store, starting: id)
+            if store.samples {
+                await SampleActivities.shared.reconcile(store, starting: id)
+            } else {
+                await FeedActivities.shared.reconcile(store, starting: id)
+            }
             objectWillChange.send()
         }
     }
@@ -141,6 +194,15 @@ final class TrackerModel: ObservableObject {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["MILK_TAP_UI_TEST"] != nil { return }
         #endif
+        if store.samples {
+            SharedTracker.refreshSamples()
+            Task {
+                // Test timers never displace personal timers or schedule alerts.
+                await SampleActivities.shared.reconcile(store, starting: nil)
+                objectWillChange.send()
+            }
+            return
+        }
         SharedTracker.refreshWidget()
         Task {
             await FeedActivities.shared.reconcile(store, starting: starting)
@@ -164,6 +226,7 @@ final class TrackerModel: ObservableObject {
     }
 
     func setReminders(_ enabled: Bool) async {
+        guard !store.samples else { return }
         if enabled {
             do {
                 _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])

@@ -22,20 +22,87 @@ final class CloudBoundaryTests: XCTestCase {
         XCTAssertEqual(results, [.failed, .newData])
     }
 
+    func testLabRequiresExplicitOptInDedicatedFileAndResolvedIdentifier() {
+        let lab = TrackerStore(fileURL: directory.appendingPathComponent("fictional-lab.json"))
+        let personal = TrackerStore(fileURL: directory.appendingPathComponent("tracker.json"))
+        let samples = TrackerStore(fileURL: directory.appendingPathComponent(SampleClock.fileName), samples: true)
+        let renamed = TrackerStore(fileURL: directory.appendingPathComponent(SampleClock.fileName))
+        let config = CloudConfiguration.developmentLab
+        XCTAssertTrue(config.permits(lab))
+        XCTAssertFalse(config.permits(personal))
+        XCTAssertFalse(config.permits(samples))
+        XCTAssertFalse(CloudConfiguration.offline.permits(lab))
+        XCTAssertFalse(CloudConfiguration.productionSamples.permits(personal))
+        XCTAssertFalse(CloudConfiguration.productionSamples.permits(lab))
+        XCTAssertFalse(CloudConfiguration.productionSamples.permits(renamed))
+        XCTAssertTrue(CloudConfiguration.productionSamples.permits(samples))
+        XCTAssertEqual(CloudConfiguration.productionSamples.eligibility, .generatedOnly)
+        XCTAssertEqual(CloudConfiguration.productionSamples.transport, .production)
+    }
+
+    func testProductionModeRequiresMatchingCompiledProfileAndResolvedBundle() {
+        let settings: [String: Any] = [
+            "MilkTapCloudContainer": "iCloud.com.spectatore.MilkTap",
+            "MilkTapAppGroup": "group.com.spectatore.MilkTap",
+            "CKSharingSupported": true,
+            "UIBackgroundModes": ["remote-notification"],
+            "MilkTapCloudMode": "productionSamples"
+        ]
+        XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionSamples, info: settings), .productionSamples)
+        for disabled in [CloudConfiguration.offline, .developmentLab] {
+            XCTAssertEqual(CloudConfiguration.resolve(compiled: disabled, info: settings), .offline)
+        }
+        for key in settings.keys {
+            var copy = settings
+            copy.removeValue(forKey: key)
+            XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionSamples, info: copy), .offline)
+        }
+        for invalid in ["", "iCloud.", "iCloud.another.app", "$(MILK_TAP_CLOUD_CONTAINER)", "iCloud.$(TEAM)"] {
+            var copy = settings
+            copy["MilkTapCloudContainer"] = invalid
+            XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionSamples, info: copy), .offline)
+        }
+        var lab = settings
+        lab["MilkTapCloudMode"] = "developmentLab"
+        XCTAssertEqual(CloudConfiguration.resolve(compiled: .developmentLab, info: lab), .developmentLab)
+        XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionSamples, info: lab), .offline)
+    }
+
     @MainActor
-    func testLabRequiresExplicitOptInDedicatedFileAndResolvedIdentifier() async {
-        let file = directory.appendingPathComponent("fictional-lab.json")
-        let identifier = "iCloud.example.FictionalTests"
-        XCTAssertTrue(CloudCoordinator.permitsLab(file: file, identifier: identifier, lab: true))
-        XCTAssertFalse(CloudCoordinator.permitsLab(file: file, identifier: identifier, lab: false))
-        for name in ["tracker.json", "personal.json", "backup-fictional-lab.json"] {
-            XCTAssertFalse(CloudCoordinator.permitsLab(
-                file: directory.appendingPathComponent(name), identifier: identifier, lab: true
-            ))
+    func testSubscriptionFailureRetainsChangesAndRetriesRegistration() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let binding = SyncBinding(accountID: "a", zoneName: SampleClock.zoneName, ownerName: "a", shared: false)
+        let store = TrackerStore(fileURL: directory.appendingPathComponent(SampleClock.fileName), samples: true)
+        let state = try store.update {
+            try $0.connect(binding, includeLocal: true)
+            try $0.apply(.start(.right))
         }
-        for invalid in ["", "iCloud.", "example.container", "$(MILK_TAP_CLOUD_CONTAINER)", "iCloud.$(TEAM)"] {
-            XCTAssertFalse(CloudCoordinator.permitsLab(file: file, identifier: invalid, lab: true))
-        }
+        let cloud = CloudCoordinator(store: store)
+        await cloud.subscribeIfNeeded(binding) { throw CloudFailure.unavailable }
+        XCTAssertNotNil(cloud.backgroundIssue)
+        XCTAssertNil(cloud.confirmedSync)
+        XCTAssertEqual(try store.read(), state)
+        var count = 0
+        await cloud.subscribeIfNeeded(binding) { count += 1 }
+        await cloud.subscribeIfNeeded(binding) { count += 1 }
+        XCTAssertEqual(count, 1)
+        XCTAssertNil(cloud.backgroundIssue)
+    }
+
+    func testNoProductionSessionOrDeletionCanOriginateFromPersonalHistory() throws {
+        let config = CloudConfiguration.productionSamples
+        var state = TrackerState()
+        let zone = SyncBinding(accountID: "a", zoneName: "local", ownerName: "a", shared: false)
+        try state.connect(zone, includeLocal: true)
+        try state.apply(.start(.left))
+        XCTAssertThrowsError(try config.check(state.pendingChanges))
+        let active = try XCTUnwrap(state.active)
+        try state.apply(.stop(active.revision), now: active.start.addingTimeInterval(360))
+        XCTAssertThrowsError(try config.check(state.pendingChanges))
+        try state.apply(.delete(active.id))
+        XCTAssertThrowsError(try config.check(state.pendingChanges))
+        XCTAssertThrowsError(try config.authorize(TrackerStore(
+            fileURL: directory.appendingPathComponent(SampleClock.fileName), samples: true), binding: zone))
     }
 
     #if targetEnvironment(simulator)

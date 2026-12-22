@@ -22,6 +22,46 @@ final class ZoneExchangeTests: XCTestCase {
         return ZoneExchange(store: store, binding: binding, transport: zone)
     }
 
+    func testGeneratedExerciseThroughRealExchangeWithSimulatedZone() async throws {
+        let server = SimulatedZone(name: SampleClock.zoneName)
+        func exercise(_ name: String, shared: Bool) throws -> ZoneExchange {
+            let binding = SyncBinding(accountID: name, zoneName: server.zone.zoneName,
+                                      ownerName: server.zone.ownerName, shared: shared)
+            let store = TrackerStore(fileURL: directory.appendingPathComponent(name)
+                .appendingPathComponent(SampleClock.fileName), samples: true)
+            try CloudConfiguration.productionSamples.authorize(store, binding: binding)
+            try store.update { try $0.connect(binding, includeLocal: false) }
+            return ZoneExchange(store: store, binding: binding, transport: server)
+        }
+        let a = try exercise("owner", shared: false)
+        let b = try exercise("partner", shared: true)
+        try a.store.update { try $0.apply(.start(.left)) }
+        try await a.exchange {}
+        try await b.exchange {}
+        let original = try XCTUnwrap(b.store.read().active)
+        try b.store.update { try $0.apply(.switchSide(original.revision)) }
+        try await b.exchange {}
+        try await a.exchange {}
+        let timer = try XCTUnwrap(a.store.read().active)
+        XCTAssertEqual(timer.start, original.start)
+        try a.store.update { try $0.apply(.stop(timer.revision)) }
+        try await a.exchange {}
+        try await b.exchange {}
+        let feed = try XCTUnwrap(b.store.read().feeds.first)
+        XCTAssertEqual(feed.duration, 1500)
+        XCTAssertEqual(feed.duration(on: .left), 600)
+        XCTAssertEqual(feed.duration(on: .right), 900)
+        XCTAssertEqual(try b.store.read().feeds, try a.store.read().feeds)
+        try b.store.update { try $0.apply(.delete(feed.id)) }
+        try await b.exchange {}
+        try await a.exchange {}
+        XCTAssertTrue(try a.store.read().feeds.isEmpty)
+        try a.store.update { try $0.restoreSample(feed.id) }
+        try await a.exchange {}
+        try await b.exchange {}
+        XCTAssertEqual(try b.store.read().feeds, [feed])
+    }
+
     func testPartnerSwitchAndOwnerStopConvergeWithIncrementalTokens() async throws {
         let a = try phone("owner", shared: false)
         let b = try phone("partner", shared: true)
@@ -131,7 +171,11 @@ final class ZoneExchangeTests: XCTestCase {
 }
 
 private actor SimulatedZone: ZoneTransport {
-    nonisolated let zone = CKRecordZone.ID(zoneName: "FictionalZone", ownerName: "owner")
+    nonisolated let zone: CKRecordZone.ID
+
+    init(name: String = "FictionalZone") {
+        zone = CKRecordZone.ID(zoneName: name, ownerName: "owner")
+    }
     private var records: [CKRecord.ID: CKRecord] = [:]
     private var pages: [[SyncRecord]] = []
     private var failure: CKError.Code?

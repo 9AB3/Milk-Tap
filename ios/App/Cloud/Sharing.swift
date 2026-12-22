@@ -1,4 +1,3 @@
-#if DEBUG
 import CloudKit
 import UIKit
 
@@ -12,10 +11,10 @@ struct InvitationPolicy {
     let status: CKShare.ParticipantAcceptanceStatus
     let owner: String?
 
-    func verify(expectedContainer: String?) throws -> String {
+    func verify(expectedContainer: String?, expectedZone: String = CloudKitZone.family) throws -> String {
         guard containerID == expectedContainer, !containerID.isEmpty,
               shareID.recordName == CKRecordNameZoneWideShare,
-              shareID.zoneID.zoneName == CloudKitZone.family, publicPermission == .none,
+              shareID.zoneID.zoneName == expectedZone, !expectedZone.isEmpty, publicPermission == .none,
               role == .privateUser, permission == .readWrite,
               status == .pending || status == .accepted,
               let owner, !owner.isEmpty, owner != CKCurrentUserDefaultName
@@ -68,6 +67,13 @@ extension CloudKitZone {
                            url: binding.shared ? nil : share?.url)
     }
 
+    static func makeInvitation(zone: CKRecordZone.ID, samples: Bool) -> CKShare {
+        let share = CKShare(recordZoneID: zone)
+        share[CKShare.SystemFieldKey.title] = (samples ? "Milk Tap · Generated samples" : "Milk Tap · Development") as NSString
+        share.publicPermission = .none
+        return share
+    }
+
     // Resolve a single Apple Account privately. The address is never stored
     // in local history, an app record or an invitation URL created by us.
     func invite(_ address: String) async throws -> PartnerInfo {
@@ -81,15 +87,15 @@ extension CloudKitZone {
         guard person.userIdentity.userRecordID?.recordName != binding.accountID else {
             throw CloudFailure.invalidInvitation
         }
-        let share = try await readShare() ?? CKShare(recordZoneID: zone)
+        let share = try await readShare() ?? Self.makeInvitation(zone: zone, samples: store.samples)
         guard share.participants.allSatisfy({ $0.role == .owner || $0.acceptanceStatus == .removed })
         else { throw CloudFailure.alreadySharing }
-        share[CKShare.SystemFieldKey.title] = "Milk Tap" as NSString
         share.publicPermission = .none
         person.permission = .readWrite
         share.addParticipant(person)
         try await verifyAccount()
-        guard try store.read().binding == binding else { throw CloudFailure.interrupted }
+        let state = try store.read()
+        guard state.binding == binding, state.syncEnabled else { throw CloudFailure.interrupted }
         let saved = try await db.modifyRecords(saving: [share], deleting: [],
                                                savePolicy: .ifServerRecordUnchanged, atomically: true)
         guard let result = saved.saveResults[shareID] else { throw CloudFailure.invalidInvitation }
@@ -98,8 +104,9 @@ extension CloudKitZone {
         return info
     }
 
-    func endSharing() async throws {
-        guard try await partner() != nil else { throw CloudFailure.removed }
+    func endSharing(expectedTag: String?) async throws {
+        guard let current = try await partner() else { throw CloudFailure.removed }
+        guard binding.shared || current.shareTag == expectedTag else { throw TrackerError.historyChanged }
         try await verifyAccount()
         // CloudKit removes only the calling participant when they delete a
         // share in their shared database. Never delete the zone or its feeds.
@@ -113,32 +120,46 @@ extension CloudKitZone {
                                       role: metadata.participantRole, permission: metadata.participantPermission,
                                       status: metadata.participantStatus,
                                       owner: metadata.ownerIdentity.userRecordID?.recordName ?? id.zoneID.ownerName)
-        return try policy.verify(expectedContainer: container.containerIdentifier)
+        return try policy.verify(expectedContainer: container.containerIdentifier, expectedZone: CloudConfiguration.current.zoneName)
     }
 
     static func acceptedZone(in container: CKContainer, owner: String?) async throws -> CKRecordZone.ID {
         let zones = try await container.sharedCloudDatabase.allRecordZones().map(\.zoneID).filter {
-            $0.zoneName == family && (owner == nil || owner == $0.ownerName)
+            $0.zoneName == CloudConfiguration.current.zoneName && (owner == nil || owner == $0.ownerName)
         }
         guard zones.count == 1, let zone = zones.first else { throw CloudFailure.invalidInvitation }
         return zone
     }
 }
 
-@MainActor
-final class InvitationInbox: ObservableObject {
-    static let shared = InvitationInbox()
-    @Published var pending: CKShare.Metadata?
+enum InvitationSource { case coldLaunch, runningScene, application, pastedLink }
 
-    func receive(_ metadata: CKShare.Metadata) {
-        guard SharedTracker.isCloudLab else { return }
+/// Keep a cold-launch invitation until SwiftUI has a model. Receiving an
+/// invitation never grants access. Review and acceptance are separate steps.
+@MainActor
+final class CloudInbox<Metadata>: ObservableObject {
+    @Published var pending: Metadata?
+    private(set) var source: InvitationSource?
+    private let configuration: CloudConfiguration
+
+    init(configuration: CloudConfiguration) { self.configuration = configuration }
+
+    func receive(_ metadata: Metadata, via source: InvitationSource) {
+        guard configuration.transport != .none else { return }
+        self.source = source
         pending = metadata
     }
 }
 
+typealias InvitationInbox = CloudInbox<CKShare.Metadata>
+@MainActor private let appInbox = InvitationInbox(configuration: .current)
+extension CloudInbox where Metadata == CKShare.Metadata {
+    static var shared: InvitationInbox { appInbox }
+}
+
 final class InvitationScene: NSObject, UIWindowSceneDelegate {
     func windowScene(_ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
-        InvitationInbox.shared.receive(metadata)
+        InvitationInbox.shared.receive(metadata, via: .runningScene)
     }
 }
 
@@ -146,23 +167,25 @@ extension NotificationDelegate {
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
                      options: UIScene.ConnectionOptions) -> UISceneConfiguration {
         let config = UISceneConfiguration(name: nil, sessionRole: session.role)
-        if SharedTracker.isCloudLab {
+        if CloudConfiguration.current.transport != .none {
             config.delegateClass = InvitationScene.self
-            if let metadata = options.cloudKitShareMetadata { InvitationInbox.shared.receive(metadata) }
+            if let metadata = options.cloudKitShareMetadata { InvitationInbox.shared.receive(metadata, via: .coldLaunch) }
         }
         return config
     }
 
     func application(_ application: UIApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
-        InvitationInbox.shared.receive(metadata)
+        InvitationInbox.shared.receive(metadata, via: .application)
     }
 
     // Consume UIKit's untyped dictionary synchronously. Only the validated
     // signal crosses into async work. The account and zone are checked afresh.
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
                      fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        guard SharedTracker.isCloudLab, CKNotification(fromRemoteNotificationDictionary: userInfo) != nil,
-              let store = try? SharedTracker.open(), let model = try? TrackerModel.shared(store)
+        guard CloudConfiguration.current.transport != .none,
+              let change = CKNotification(fromRemoteNotificationDictionary: userInfo),
+              change.containerIdentifier == CloudConfiguration.containerID,
+              let model = try? TrackerModel.sharingTarget(), model.state.binding != nil
         else {
             completionHandler(.noData)
             return
@@ -202,4 +225,3 @@ final class BackgroundDelivery {
         callback(result)
     }
 }
-#endif

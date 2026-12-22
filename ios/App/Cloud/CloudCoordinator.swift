@@ -1,45 +1,43 @@
 import Combine
 import UIKit
-#if DEBUG
 import CloudKit
-#endif
 
 @MainActor
 final class CloudCoordinator: ObservableObject {
     var onChange: (() -> Void)?
     @Published private(set) var issue: String?
     @Published private(set) var busy = false
+    @Published private(set) var confirmedSync: Date?
+    @Published private(set) var backgroundIssue: String?
     let store: TrackerStore
+
+    let configuration: CloudConfiguration
+    var configured: Bool { configuration != .offline }
 
     init(store: TrackerStore) {
         self.store = store
-        #if DEBUG
-        guard SharedTracker.isCloudLab else { return }
-        guard let identifier = Bundle.main.object(forInfoDictionaryKey: "MilkTapCloudContainer") as? String,
-              Self.permitsLab(file: store.fileURL, identifier: identifier, lab: true)
-        else {
-            issue = "CloudKit isn’t configured for this fictional test build."
+        let config = CloudConfiguration.current
+        self.configuration = config.permits(store) ? config : .offline
+        guard configured else {
+            if store.samples || SharedTracker.isCloudLab {
+                issue = "iCloud is unavailable in this build. You can still try a sample on this iPhone."
+            }
             return
         }
-        container = CKContainer(identifier: identifier)
         accountObservation = NotificationCenter.default.publisher(for: .CKAccountChanged)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.accountChanged() }
-        #endif
     }
+
+    // No container is allocated on the personal path or before a cloud
+    // operation (explicit invitation lookup, consent or existing binding).
+    private lazy var container: CKContainer? = configured
+        ? CKContainer(identifier: CloudConfiguration.containerID) : nil
 
     func request() {
-        #if DEBUG
-        guard container != nil, (try? store.read().binding) != nil else { return }
+        guard configured, (try? store.read().binding) != nil else { return }
         if flight != nil { requested = true; return }
         run { try await self.synchronize() }
-        #endif
-    }
-
-    #if DEBUG
-    static func permitsLab(file: URL, identifier: String, lab: Bool) -> Bool {
-        lab && file.lastPathComponent == "fictional-lab.json" && identifier.hasPrefix("iCloud.") &&
-            identifier.count > 7 && !identifier.contains("$")
     }
 
     @Published private(set) var partner: PartnerInfo?
@@ -52,7 +50,6 @@ final class CloudCoordinator: ObservableObject {
         let snapshot: TrackerState
     }
     @Published var existingShare: ExistingShare?
-    private var container: CKContainer?
     private var accountObservation: AnyCancellable?
     private var requested = false
     private var flight: Task<Void, Never>?
@@ -61,7 +58,6 @@ final class CloudCoordinator: ObservableObject {
     private var registered = Set<SyncBinding>()
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
     private var lastAccountEvent = UUID()
-    var configured: Bool { container != nil }
 
     private func run(_ work: @escaping @MainActor () async throws -> Void) {
         guard flight == nil, container != nil else { return }
@@ -115,6 +111,7 @@ final class CloudCoordinator: ObservableObject {
         InvitationInbox.shared.pending = nil
         // Remove participant content from normal access while the new identity
         // is unknown. Resuming requires another explicit connection.
+        guard (try? store.read().binding) != nil else { return }
         disconnect("Your Apple Account changed. Reconnect with the original account to resume.")
     }
 
@@ -123,6 +120,7 @@ final class CloudCoordinator: ObservableObject {
         do {
             try store.update { $0.disconnect() }
             partner = nil
+            confirmedSync = nil
             missingZone = false
             issue = reason
         } catch { issue = error.localizedDescription }
@@ -131,7 +129,7 @@ final class CloudCoordinator: ObservableObject {
 
     private func channel() throws -> CloudKitZone {
         guard let container, let binding = try store.read().binding else { throw CloudFailure.interrupted }
-        return CloudKitZone(container: container, binding: binding, store: store)
+        return try CloudKitZone(container: container, binding: binding, store: store)
     }
 
     private func synchronize() async throws {
@@ -145,22 +143,32 @@ final class CloudCoordinator: ObservableObject {
         let current = try store.read()
         guard current.binding == zone.binding, current.syncEnabled else { return }
         UIApplication.shared.registerForRemoteNotifications()
-        if !registered.contains(zone.binding) {
-            do {
-                try await zone.subscribe()
-                registered.insert(zone.binding)
-            } catch {
-                issue = "Background updates are unavailable. Open Milk Tap or tap Sync Now to refresh."
-            }
-        }
+        await subscribeIfNeeded(zone.binding) { try await zone.subscribe() }
         let exchange = ZoneExchange(store: store, binding: zone.binding, transport: zone)
         try await exchange.exchange { [weak self] in self?.onChange?() }
+        let result = try store.read()
+        if result.binding == zone.binding && result.syncEnabled && result.pendingChanges.isEmpty {
+            confirmedSync = result.lastSync
+        }
+    }
+
+    // Subscription failure must not stop pulls, uploads or manual retries.
+    func subscribeIfNeeded(_ binding: SyncBinding, operation: () async throws -> Void) async {
+        guard !registered.contains(binding) else { return }
+        do {
+            try await operation()
+            registered.insert(binding)
+            backgroundIssue = nil
+        } catch {
+            backgroundIssue = "Background updates are unavailable. Open Milk Tap or tap Sync Now to refresh."
+        }
     }
 
     func pause() {
         flight?.cancel()
         retry?.cancel()
         requested = false
+        confirmedSync = nil
         do {
             try store.update { $0.syncEnabled = false }
             issue = nil
@@ -169,15 +177,15 @@ final class CloudCoordinator: ObservableObject {
     }
 
     func enable(snapshot: TrackerState, recreate: Bool = false, approved: ExistingShare? = nil) {
-        guard let container else { return }
+        guard let container, snapshot.isSample == store.samples else { return }
         run {
             let id = try await CloudKitZone.account(container)
             guard snapshot.ownerAccountID == nil || id == snapshot.ownerAccountID else {
                 throw CloudFailure.wrongAccount
             }
-            let binding = snapshot.binding ?? SyncBinding(accountID: id, zoneName: CloudKitZone.family,
+            let binding = snapshot.binding ?? SyncBinding(accountID: id, zoneName: self.configuration.zoneName,
                                                           ownerName: CKCurrentUserDefaultName, shared: false)
-            let zone = CloudKitZone(container: container, binding: binding, store: self.store)
+            let zone = try CloudKitZone(container: container, binding: binding, store: self.store)
             if !binding.shared {
                 try await zone.ensurePrivateZone(allowCreation: snapshot.binding == nil || recreate)
             }
@@ -223,14 +231,15 @@ final class CloudCoordinator: ObservableObject {
             let metadata = try await container.shareMetadata(for: url)
             _ = try CloudKitZone.validate(metadata, container: container)
             try Task.checkCancellation()
-            InvitationInbox.shared.receive(metadata)
+            InvitationInbox.shared.receive(metadata, via: .pastedLink)
         }
     }
 
     // A nil invitation is an explicit request to reconnect on a replacement
     // device. Never guess between multiple shared zones.
-    func join(_ invitation: CKShare.Metadata?, snapshot: TrackerState, includeLocal: Bool) {
-        guard let container else { return }
+    func join(_ invitation: CKShare.Metadata?, snapshot: TrackerState, includeLocal: Bool,
+              joined: @escaping @MainActor () -> Void) {
+        guard let container, snapshot.isSample == store.samples else { return }
         let event = lastAccountEvent
         run {
             let account = try await CloudKitZone.account(container)
@@ -241,6 +250,7 @@ final class CloudCoordinator: ObservableObject {
             if snapshot.binding?.shared == true {
                 guard owner == snapshot.binding?.ownerName else { throw CloudFailure.alreadySharing }
                 try await self.synchronize()
+                joined()
                 return
             }
             guard snapshot.active == nil else { throw TrackerError.alreadyRunning }
@@ -253,7 +263,7 @@ final class CloudCoordinator: ObservableObject {
             }
             let zone = try await CloudKitZone.acceptedZone(in: container, owner: owner)
             let binding = SyncBinding(accountID: account, zoneName: zone.zoneName, ownerName: zone.ownerName, shared: true)
-            let channel = CloudKitZone(container: container, binding: binding, store: self.store)
+            let channel = try CloudKitZone(container: container, binding: binding, store: self.store)
             _ = try await channel.partner()
             try await channel.verifyAccount()
             guard event == self.lastAccountEvent else { throw CloudFailure.interrupted }
@@ -261,10 +271,13 @@ final class CloudCoordinator: ObservableObject {
                 guard current.contentRevision == snapshot.contentRevision, current.binding == snapshot.binding
                 else { throw TrackerError.historyChanged }
                 current.disconnect()
-                try current.connect(binding, includeLocal: includeLocal)
+                // Production joins always set the prior *sample* history aside.
+                // Importing local records is only a development lab option.
+                try current.connect(binding, includeLocal: !self.store.samples && includeLocal)
             }
             self.onChange?()
             try await self.synchronize()
+            joined()
         }
     }
 
@@ -272,10 +285,14 @@ final class CloudCoordinator: ObservableObject {
         run {
             let zone = try self.channel()
             try await zone.verifyAccount()
-            try await zone.endSharing()
+            try await zone.endSharing(expectedTag: self.partner?.shareTag)
             try Task.checkCancellation()
             self.partner = nil
-            if zone.binding.shared { self.disconnect("You left sharing. This iPhone’s own history is available again.") }
+            if zone.binding.shared {
+                self.disconnect("You left sharing. This iPhone’s own history is available again.")
+            } else {
+                self.issue = "Sharing removed. Your test history is still available."
+            }
         }
     }
 
@@ -295,6 +312,7 @@ final class CloudCoordinator: ObservableObject {
             }
         }
         switch error {
+        case CloudFailure.ineligible: return "Sharing is limited to generated samples. Your personal history stays on this iPhone."
         case CloudFailure.removed: return "Sharing has ended. This iPhone’s own history is available again."
         case CloudFailure.signedOut, CloudFailure.wrongAccount:
             return "iCloud disconnected. Use the original Apple Account to reconnect."
@@ -309,6 +327,7 @@ final class CloudCoordinator: ObservableObject {
     }
 
     private func handle(_ error: Error) {
+        confirmedSync = nil
         let code = (error as? CKError)?.code
         let reason = Self.message(error)
         let participant = (try? store.read().binding?.shared) == true
@@ -338,5 +357,4 @@ final class CloudCoordinator: ObservableObject {
             self?.request()
         }
     }
-    #endif
 }
