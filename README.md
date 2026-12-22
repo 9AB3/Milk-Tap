@@ -2,20 +2,22 @@
 
 Milk Tap tracks breastfeeding on iOS 17 and later. Tap Left or Right, switch sides as needed, then stop to save a single feed. The timer, history, edits, reminders and personal widgets work offline. Elapsed time always counts from the first start.
 
-**Partner sharing in this beta uses generated samples only.** Two people with separate Apple Accounts can exercise a private iCloud handover using the new TestFlight build. The app keeps personal timers, history, reminders and imports on the original phone. Personal iCloud uploads remain disabled pending [Apple policy clarification](docs/Privacy.md).
+**Optional partner sharing** lets two people use the same feeding history with separate Apple Accounts. Either can start, switch, stop, edit or delete a feed. Enabling sync uploads real history to iCloud. A joining partner can keep their earlier log separate or explicitly merge copies. Each phone controls its own reminders and widget privacy. Leave sync off to track locally.
+
+Apple approval is unverified. Review [the privacy and compliance considerations](docs/Privacy.md), particularly Guideline 5.1.3(ii), before using real data or distributing the build.
 
 ## Start here
 
 1. Check the [CloudKit schema](docs/CloudKit.md) in the existing container and deploy the reviewed changes to Production manually before testing sync.
 2. Follow the [signing and release guide](docs/Release.md) to refresh the host profile in Codemagic if needed and run **Milk Tap | TestFlight** on `feature/milk-tap-ios`.
 3. Use [the external TestFlight guide and draft review notes](docs/TestFlight.md) to request beta review and invite the partner. Update the existing installation in place.
-4. On the iPhones, open **Settings → Partner Sharing**. The TestFlight email installs the app. A separate private iCloud invitation connects the sample trackers. Run [checks A–F](docs/Verification.md), including the dedicated **Milk Tap — Sample** Lock Screen widget.
+4. On the iPhones, open **Settings → Partner Sharing**. The TestFlight email installs the app. A separate private iCloud invitation connects the ordinary trackers. Run [checks A–F](docs/Verification.md) with fictional entries first.
 
-Neither parent needs a development device, local Mac or Milk Tap account. The [original brief](Milk-Tap-Brief.md) is historical. The current app uses Apple services directly for the sample exercise. It has no separate login or backend.
+Neither parent needs a development device, local Mac or Milk Tap account. The [original brief](Milk-Tap-Brief.md) is historical. The current app uses Apple services directly for optional sync and sharing. It has no separate login or backend.
 
 ## Engineering
 
-- [Core](ios/Core) owns the timestamped segments, local transactions, existing file migration, generated exercise, persistent outbox and conflict handling. [Upgrade notes](docs/Upgrade.md) describe the storage boundaries.
+- [Core](ios/Core) owns the timestamped segments, local transactions, existing file migration, record validation, persistent outbox and conflict handling. [Upgrade notes](docs/Upgrade.md) describe the storage boundaries.
 - [Shared](ios/Shared) and [Widget](ios/Widget) handle authenticated actions, widget timelines and activities. The host and extension use the same App Group. See [Lock Screen, Live Activity and Control Centre setup](docs/Surfaces.md).
 - [App](ios/App) provides the timer, history, [protected Files transfer](docs/Backup.md), preferences and sharing review. The [host CloudKit code](ios/App/Cloud) handles private invitations, account changes, push updates and zone exchange. The extension has no iCloud or push entitlement.
 
