@@ -30,3 +30,4 @@ fictional-lab.json*
 *.milktap
 build/
 export_options.plist
+sharing-samples-v1.json*

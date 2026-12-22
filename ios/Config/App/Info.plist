@@ -21,5 +21,15 @@
 	</array>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>CKSharingSupported</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
+	<key>MilkTapCloudContainer</key>
+	<string>$(MILK_TAP_CLOUD_CONTAINER)</string>
+	<key>MilkTapCloudMode</key>
+	<string>productionSamples</string>
 </dict>
 </plist>

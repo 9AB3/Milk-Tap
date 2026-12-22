@@ -6,9 +6,7 @@ MILK_TAP_APP_GROUP = group.$(MILK_TAP_BUNDLE_ID)
 // The empty expansion escapes the second slash in xcconfig.
 // MILK_TAP_PRIVACY_URL = https:/$()/example.com/privacy
 
-// For signed fictional testing only, uncomment these four lines together.
-// Supply an identifier you have actually registered in the Developer portal.
-// MILK_TAP_CLOUD_CONTAINER =
+// Optional local development lab only. These three settings never select TestFlight.
 // MILK_TAP_DEBUG_ENTITLEMENTS = Config/App/CloudLab.entitlements
 // MILK_TAP_DEBUG_PLIST = Config/App/CloudLab-Info.plist
 // MILK_TAP_DEBUG_FLAGS = MILKTAP_CLOUD_LAB

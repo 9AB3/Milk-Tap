@@ -29,5 +29,7 @@
 	</array>
 	<key>MilkTapCloudContainer</key>
 	<string>$(MILK_TAP_CLOUD_CONTAINER)</string>
+	<key>MilkTapCloudMode</key>
+	<string>developmentLab</string>
 </dict>
 </plist>

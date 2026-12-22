@@ -63,6 +63,10 @@
 		EFF3AAF29FB9710374BA250D /* MilkTapUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MilkTapUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F1AE4AA4DFAEF3F182114F4E /* MilkTapTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MilkTapTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F5CEA1F4C4828712BBFF23F3 /* Base.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		002100000000000000000000 /* Offline-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "Offline-Info.plist"; sourceTree = "<group>"; };
+		002100000000000000000001 /* Offline.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = "Offline.entitlements"; sourceTree = "<group>"; };
+		002100000000000000000002 /* CloudLab-Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = "CloudLab-Info.plist"; sourceTree = "<group>"; };
+		002100000000000000000003 /* CloudLab.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = "CloudLab.entitlements"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -205,6 +209,10 @@
 			children = (
 				DB06549AFD16ABD22D8EA2F2 /* Info.plist */,
 				AC8418CFA6356F4CF21E3481 /* MilkTap.entitlements */,
+				002100000000000000000000 /* Offline-Info.plist */,
+				002100000000000000000001 /* Offline.entitlements */,
+				002100000000000000000002 /* CloudLab-Info.plist */,
+				002100000000000000000003 /* CloudLab.entitlements */,
 				4274F0A57CAC33411A3E4558 /* PrivacyInfo.xcprivacy */,
 			);
 			name = App;
@@ -675,12 +683,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				CODE_SIGN_ENTITLEMENTS = Config/App/MilkTap.entitlements;
+				CODE_SIGN_ENTITLEMENTS = "$(MILK_TAP_RELEASE_ENTITLEMENTS)";
 				CODE_SIGN_STYLE = Automatic;
-				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MILKTAP_APP";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) MILKTAP_APP $(MILK_TAP_RELEASE_FLAGS)";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_FILE = Config/App/Info.plist;
+				INFOPLIST_FILE = "$(MILK_TAP_RELEASE_PLIST)";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -707,6 +715,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) $(MILK_TAP_RELEASE_FLAGS)";
 				CODE_SIGN_ENTITLEMENTS = Config/Widget/MilkTapWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
