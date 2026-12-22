@@ -1,7 +1,7 @@
-# Start manually on a reviewed branch. See docs/Release.md for the two profiles.
+# Start manually on a reviewed branch. See docs/Release.md for both App Store profiles.
 workflows:
   ios-testflight:
-    name: Milk Tap | Internal TestFlight (offline)
+    name: Milk Tap | TestFlight
     instance_type: mac_mini_m2
     max_build_duration: 60
     integrations:
@@ -18,7 +18,9 @@ workflows:
           #!/usr/bin/env bash
           set -euo pipefail
           # Codemagic reports manual dashboard and API starts as "api".
-          [[ "${CM_TRIGGER_SOURCE:-}" == api && "${CM_PULL_REQUEST:-false}" != true ]] || {
+          [[ "${CM_TRIGGER_SOURCE:-}" == api && "${CM_PULL_REQUEST:-false}" == false &&
+             -z "${CM_PULL_REQUEST_NUMBER:-}" && -z "${CM_PULL_REQUEST_DEST:-}" &&
+             -z "${CM_TAG:-}" ]] || {
             echo "Start the workflow manually on a trusted branch." >&2
             exit 1
           }
@@ -31,7 +33,7 @@ workflows:
             exit 1
           }
           git rev-parse HEAD
-      - name: Apply App Store profiles for the app and widget
+      - name: Apply App Store profiles and check Release configuration
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
@@ -39,22 +41,12 @@ workflows:
           xcode-project use-profiles --project ios/MilkTap.xcodeproj \
             --archive-method app-store \
             --export-options-plist "$CM_BUILD_DIR/export_options.plist" \
-            --custom-export-options='{"testFlightInternalTestingOnly":true,"manageAppVersionAndBuildNumber":false}'
-          python3 - <<'PY'
-          import plistlib
-          from pathlib import Path
-
-          options = plistlib.loads(Path("export_options.plist").read_bytes())
-          if options.get("testFlightInternalTestingOnly") is not True:
-              raise SystemExit("The export must be restricted to internal testers.")
-          if options.get("destination", "export") != "export":
-              raise SystemExit("Xcode must export locally for Codemagic to upload.")
-          profiles = options.get("provisioningProfiles", {})
-          for bundle in ("com.spectatore.MilkTap", "com.spectatore.MilkTap.Widget"):
-              if not profiles.get(bundle):
-                  raise SystemExit(f"Missing App Store profile for {bundle}")
-          PY
-      - name: Archive and verify the signed offline app and widget
+            --custom-export-options='{"iCloudContainerEnvironment":"Production","manageAppVersionAndBuildNumber":false}'
+          xcodebuild -project ios/MilkTap.xcodeproj -target MilkTap -target MilkTapWidget \
+            -configuration Release -sdk iphoneos CURRENT_PROJECT_VERSION="$PROJECT_BUILD_NUMBER" \
+            -showBuildSettings -json | python3 ios/scripts/verify_archive.py --preflight \
+            --export-options export_options.plist --build "$PROJECT_BUILD_NUMBER"
+      - name: Archive and verify the signed production app and widget
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
@@ -63,22 +55,9 @@ workflows:
           xcodebuild -quiet -project ios/MilkTap.xcodeproj -scheme MilkTap \
             -configuration Release -destination 'generic/platform=iOS' \
             -archivePath "$archive" CURRENT_PROJECT_VERSION="$PROJECT_BUILD_NUMBER" archive
-          python3 ios/scripts/verify_archive.py "$archive"
-          python3 - <<'PY'
-          import os
-          import plistlib
-          from pathlib import Path
-
-          app = Path("build/MilkTap.xcarchive/Products/Applications/MilkTap.app")
-          info = plistlib.loads((app / "Info.plist").read_bytes())
-          if info.get("CFBundleIdentifier") != "com.spectatore.MilkTap":
-              raise SystemExit("Unexpected app identifier")
-          if info.get("MilkTapAppGroup") != "group.com.spectatore.MilkTap":
-              raise SystemExit("Unexpected shared App Group")
-          if info.get("CFBundleVersion") != os.environ["PROJECT_BUILD_NUMBER"]:
-              raise SystemExit("Expected the offline configuration and Codemagic build number")
-          PY
-      - name: Export one internal testing IPA
+          python3 ios/scripts/verify_archive.py "$archive" --mode production \
+            --export-options export_options.plist --build "$PROJECT_BUILD_NUMBER"
+      - name: Verify one exported IPA before App Store Connect upload
         script: |
           #!/usr/bin/env bash
           set -euo pipefail
@@ -91,6 +70,8 @@ workflows:
             echo "Expected one signed IPA." >&2
             exit 1
           }
+          python3 ios/scripts/verify_archive.py "${packages[0]}" --mode production \
+            --export-options export_options.plist --build "$PROJECT_BUILD_NUMBER"
           mkdir -p build/testflight
           mv "${packages[0]}" build/testflight/MilkTap.ipa
     artifacts:
@@ -98,6 +79,6 @@ workflows:
     publishing:
       app_store_connect:
         auth: integration
-        # Upload for internal testing without requesting either Apple review.
+        # Upload only. Allocate testers and request either review manually.
         submit_to_testflight: false
         submit_to_app_store: false
