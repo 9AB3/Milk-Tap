@@ -1,12 +1,26 @@
 #if DEBUG
 import CloudKit
 import XCTest
+import UIKit
 @testable import MilkTap
 
 /// Exercise the coordinator's guardrails without a CKContainer, Apple Account
 /// or network. CKRecord below is just an in-memory value.
 final class CloudBoundaryTests: XCTestCase {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+
+    @MainActor
+    func testPushTimeoutAndLateRefreshCompleteOnlyOnce() async {
+        var results: [UIBackgroundFetchResult] = []
+        let delivery = BackgroundDelivery({ results.append($0) }, timeout: .milliseconds(1))
+        for _ in 0..<100 where results.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        delivery.finish(.newData)
+        XCTAssertEqual(results, [.failed])
+        let immediate = BackgroundDelivery { results.append($0) }
+        immediate.finish(.newData)
+        immediate.finish(.failed)
+        XCTAssertEqual(results, [.failed, .newData])
+    }
 
     @MainActor
     func testLabRequiresExplicitOptInDedicatedFileAndResolvedIdentifier() async {

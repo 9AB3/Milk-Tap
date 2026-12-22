@@ -10,6 +10,7 @@ enum CloudFailure: Error {
 }
 
 struct PartnerInfo: Equatable {
+    let shareTag: String
     var name: String?
     var accepted: Bool
     var url: URL?

@@ -47,6 +47,7 @@ final class CloudCoordinator: ObservableObject {
     struct ExistingShare: Identifiable {
         let id = UUID()
         let account: String
+        let shareTag: String
         let name: String?
         let snapshot: TrackerState
     }
@@ -185,8 +186,9 @@ final class CloudCoordinator: ObservableObject {
             // A replacement phone might already have an unrelated local log.
             // Obtain explicit consent before uploading it into an existing share.
             if let other, snapshot.binding == nil, snapshot.active != nil || !snapshot.feeds.isEmpty,
-               approved?.account != id || approved?.name != other.name {
-                self.existingShare = ExistingShare(account: id, name: other.name, snapshot: snapshot)
+               approved?.account != id || approved?.shareTag != other.shareTag {
+                self.existingShare = ExistingShare(account: id, shareTag: other.shareTag,
+                                                   name: other.name, snapshot: snapshot)
                 return
             }
             try self.store.update { current in

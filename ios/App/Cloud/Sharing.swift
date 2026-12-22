@@ -63,7 +63,8 @@ extension CloudKitZone {
             let value = PersonNameComponentsFormatter.localizedString(from: $0, style: .short)
             return value.isEmpty ? nil : value
         }
-        return PartnerInfo(name: name, accepted: other.acceptanceStatus == .accepted,
+        guard let shareTag = share?.recordChangeTag else { throw CloudFailure.invalidRecord }
+        return PartnerInfo(shareTag: shareTag, name: name, accepted: other.acceptanceStatus == .accepted,
                            url: binding.shared ? nil : share?.url)
     }
 
@@ -156,19 +157,49 @@ extension NotificationDelegate {
         InvitationInbox.shared.receive(metadata)
     }
 
-    nonisolated func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any])
-        async -> UIBackgroundFetchResult {
-        guard SharedTracker.isCloudLab, CKNotification(fromRemoteNotificationDictionary: userInfo) != nil
-        else { return .noData }
-        return await refreshSharedHistory()
+    // Consume UIKit's untyped dictionary synchronously. Only the validated
+    // signal crosses into async work. The account and zone are checked afresh.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+                     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard SharedTracker.isCloudLab, CKNotification(fromRemoteNotificationDictionary: userInfo) != nil,
+              let store = try? SharedTracker.open(), let model = try? TrackerModel.shared(store)
+        else {
+            completionHandler(.noData)
+            return
+        }
+        let delivery = BackgroundDelivery(completionHandler)
+        let revision = model.state.contentRevision
+        Task { @MainActor in
+            await model.cloud.refresh()
+            if model.state.contentRevision != revision {
+                delivery.finish(.newData)
+            } else {
+                delivery.finish(model.cloud.issue == nil ? .noData : .failed)
+            }
+        }
+    }
+}
+
+/// Leave time for iOS to suspend the app even when CloudKit is unresponsive.
+/// A late response may still commit to the outbox but cannot complete twice.
+@MainActor
+final class BackgroundDelivery {
+    private var callback: ((UIBackgroundFetchResult) -> Void)?
+    private var deadline: Task<Void, Never>?
+
+    init(_ callback: @escaping (UIBackgroundFetchResult) -> Void, timeout: Duration = .seconds(23)) {
+        self.callback = callback
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: timeout) } catch { return }
+            self?.finish(.failed)
+        }
     }
 
-    @MainActor private func refreshSharedHistory() async -> UIBackgroundFetchResult {
-        guard let store = try? SharedTracker.open(), let model = try? TrackerModel.shared(store)
-        else { return .noData }
-        let revision = model.state.contentRevision
-        await model.cloud.refresh()
-        return model.state.contentRevision != revision ? .newData : .noData
+    func finish(_ result: UIBackgroundFetchResult) {
+        guard let callback else { return }
+        self.callback = nil
+        deadline?.cancel()
+        callback(result)
     }
 }
 #endif
