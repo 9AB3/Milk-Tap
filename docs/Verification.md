@@ -1,48 +1,48 @@
 # Verification
 
-## Automated checks
+Use only fictional data for automated, Simulator, device and sharing tests. Keep CI free of signing credentials and private invitations. Commands are in [Release](Release.md). The portable package uses the production Swift domain and file format. Hosted tests use Apple framework objects in Simulator with an in-memory CloudKit transport. These tests do not contact iCloud or simulate APNs delivery.
 
-Use a clean checkout. Capture the commit, Xcode version, simulator runtime and phone OS with each result. Use fictional feeds throughout.
+## Regression map
 
-| Check | What it verifies |
-| --- | --- |
-| `swift test --package-path ios` | Timer boundaries, storage across processes, stale commands, corruption handling, reminders, undo, conflict handling and sync transport |
-| `scripts/test-ios.sh` | App and extension compilation, notification requests, App Intent command handling, account behavior with isolated test doubles, offline relaunch, editing and undo |
-| GitHub Actions → iPhone | Swift suite, unsigned Release build for a generic iPhone, Simulator tests and light/dark screenshots using a disposable history |
-| GitHub Actions → Backup API | Python dependencies, lint, formatting, PostgreSQL 16 migrations, authorization, deletion and concurrent sync |
-| `backend/tests/test_native_contract.py` | On Linux with Swift, the actual client and FastAPI exchange JSON for two stores, replayed writes, recovery and deletion |
+Numbers refer to the 45 requested regression areas. “Device” means the corresponding OS behaviour still needs manual confirmation even if the underlying code has automated coverage.
 
-The Swift integration test substitutes the network connection and uses simulated Apple responses. It exercises the same Swift encoding, decoding, merge and persistence code as the app. Apple token validation tests sign fictional identities using temporary keys. No production account or real records are used.
+| Requested checks | Automated coverage | Remaining device or service checks |
+| --- | --- | --- |
+| 1–4, 45 · Upgrade, offline, cold start and termination | MigrationTests uses v1 data from the previous build, invalid input and failed staging writes. TrackerTests exercises locking and restart. FeedingFlowTests terminates and reopens the app during a feed. | In-place TestFlight update with installed widgets, restart, protected storage and first unlock |
+| 5–12 · Start, switch, stop, paired widgets, side, clocks and intervals | FeedIntentTests, TimingTests, PresentationTests and TrackerTests check stale controls, both projections, repeated switches, original starts, totals, elapsed and intervals. | WidgetKit rendering, authentication, visibility and independent panel refresh |
+| 13–17 · Activities, controls, duplicates, stale commands and Undo | FeedActivityTests uses a controlled activity driver. FeedIntentTests checks command eligibility and revisions. HomePresentationTests and PresentationTests cover expiry and invalidation. | ActivityKit start, update, dismissal and expiry, Island sizes and iOS 18 Control Centre |
+| 18–24 · Reminders, manual entries, edits, deletion, midnight and DST | ReminderTests checks request sound, identifiers and cancellation races. HistoryFlowTests edits and restores. TimingTests covers midnight and both DST changes. | Audible delivery, permission changes, Focus, silent switch, clock changes |
+| 25–30 · First sync, reconnect, replay, conflicts, account and storage | HistoryTests, CloudBoundaryTests and ZoneExchangeTests exercise two stores, token replay, head collision, quota, lost responses, identity changes, delayed acknowledgements, deletion and review. | Real subscriptions, Apple Account switching, offline latency, actual service errors |
+| 31–32 · Files, appearance and accessibility | ArchiveTests and ProtectedHistoryTests check exact segments, wrong passphrases, authentication, scope, duplicate and malformed input. PresentationTests and HomePresentationTests check contrast, accessible text and reachability. | Files picker lifecycle, replacement phone, every screen in dark mode, VoiceOver, Reduce Motion |
+| 33–34 · Invitations, removal and revocation | InvitationPolicyTests checks metadata rules, revoked status and URL restrictions. HistoryTests checks the consent, join, leave and reauthorisation state transitions. | Resolve a private participant, send and accept CKShare with app open and closed, replay accepted link, remove, leave and revoke |
+| 35–44 · Cross-phone sessions, reminders, widgets, offline conflict, recovery, late updates and privacy | HistoryTests, ZoneExchangeTests, FeedIntentTests and FeedActivityTests check handover, different preferences, simultaneous actions, replay, out-of-order pages, replacement and quarantine without a real server. | Signed devices with separate Apple Accounts, pushes, widget changes, reminders, actual convergence and delays |
 
-## Recorded results
+## Acceptance scenarios
 
-- Swift 6.1.2 on Linux passed all 19 portable tests with complete concurrency checks and warnings treated as errors. The [first Xcode run](https://github.com/9AB3/Milk-Tap/actions/runs/50786337277) passed those 19 tests on macOS, two app tests and the offline simulator relaunch and undo test.
-- The unsigned Release app and embedded extension compiled for generic iOS hardware. An initial expanded UI test could not locate the deletion confirmation. The revised editor uses a distinct Delete button in a native alert. Check the [latest iPhone run](https://github.com/9AB3/Milk-Tap/actions/workflows/ios.yml) for the full simulator result. A signed archive and device checks are still required.
-- The [API workflow](https://github.com/9AB3/Milk-Tap/actions/runs/50788433851) passed 34 tests with PostgreSQL 16, including the cross-language sync probe and protection against accidental registration after deletion. The same suite passed locally against PostgreSQL 16.2. Ruff lint and format checks passed.
-- A local Uvicorn smoke test used temporary signing and encryption keys and an isolated PostgreSQL instance. Alembic upgraded twice successfully. Health returned 200 with caching disabled. An unauthenticated sync returned 401. This check did not contact Apple's token endpoints or a hosted Render instance.
+Each row describes expected results. State-level examples use fixed clocks. Store tests exercise the command and persistence path without tapping actual widgets. Run [the surface checklist](Surfaces.md) on iOS 17 and iOS 18 or later, including a Dynamic Island model.
 
-## Manual sign-off on a physical iPhone
+| Scenario | Steps and expected result | Automated evidence | Still manual |
+| --- | --- | --- | --- |
+| A | 02:10 left → 02:18 right → 02:25 stop. At 04:10 one 15-minute feed, 8 left, 7 right, last right, elapsed 2 hours. Three-hour alerts at 05:10 or 05:25. | Timing, presentation, intent and activity tests | Both layouts and activity ending |
+| B | 23:45 left → 23:55 right → 00:10 stop. At 01:45 one 25-minute feed, 10 left, 15 right, elapsed 2 hours. Start-based alert 02:45. | TimingTests | Midnight widget and delivery |
+| C | 02:00–02:30 then 05:00–05:20. At 06:00 the gap is 3 hours and elapsed is 1 hour. Delete latest. Previous side returns, elapsed is 4 hours and no overdue alert fires. | Timing, history, intent tests | Widget refresh and delivered notifications |
+| D | Start with widget, switch with activity, suspend or terminate, stop with widget, reopen. Check one record, exact totals, no stale timer, side or Undo. | Separate intent, lifecycle, activity and UI tests | End-to-end locked device and app switcher |
+| E | B records 02:00 left → 02:10 right → 02:25 stop. At 04:00 both have one 25-minute record, 10 left, 15 right, elapsed 2 hours. | Simulated stores | Both devices with different privacy choices |
+| F | A starts 02:00, B switches 02:10 and stops 02:20. One 20-minute record, 10 per side, same ID and original start. | HistoryTests | Separate accounts over CloudKit |
+| G | A offline, B finishes a feed, A reconnects. Preserve existing rows, merge once, recalculate local alerts and refresh controls. | Store replay and simulated transport | Network reconnect and push |
+| H | Start simultaneously, then repeat with competing switches, stops, overlapping completions and stop versus switch. One active winner, visible preserved alternatives and convergent history. | HistoryTests and ZoneExchangeTests | Real change tags, timing and review UI |
+| I | Owner removes partner, repeat with partner leaving. On detection, preserve owner history, restore participant’s private history, hide shared records on all surfaces and quarantine unsent work. Record separately while disconnected. | History and intent tests | Real membership changes, cached UI and rejoin |
+| J | A starts from Lock Screen. Wait for B. B switches from widget. Wait for A. A stops from widget. Check both logs, elapsed and alert states. | Two-store intent and simulated transport tests | Real handover latency and authentication |
+| K | A has a 3-hour start reminder, B has reminders off. B records from 02:00. A schedules 05:00, B schedules none. A new start cancels A’s pending alert after receipt. | History and reminder tests | Real sound and cancellation timing |
 
-These checks are **pending**. Record the build, hardware, OS, result and any reproduction steps. Include a small display, a current iPhone and an iOS 17 device where available. Do not attach personal health records, Apple credentials or private notification content to bug reports.
+## Two-phone protocol
 
-### Lock Screen and timer
+Follow [CloudKit setup](CloudKit.md) using two signed iPhones on different Apple Accounts. Verify the lab banner, automatic date and time, empty test stores or documented fictional seed data, permissions and battery conditions. Begin with both apps foregrounded, then repeat with phones locked, after suspension, force-quit, offline and reconnect, and with Low Power Mode. Test missed pushes by using **Sync Now**. Check that unavailable iCloud never blocks a local feed.
 
-- [ ] Install the signed app and verify that the app and extension can read the same App Group. Add the rectangular widget once. Switch Lock Screens and switch back. Confirm it remains available after multiple feeds.
-- [ ] With the device locked, tap Left. Verify authentication behavior with Face ID or passcode, including cancellation. Confirm a cancelled action records nothing. Complete a single-side feed with Stop. Record the actual tap and unlock sequence and whether the app opened.
-- [ ] Repeat offline with the app terminated. Start left at 02:10, switch at 02:18 and stop at 02:25. Check that the elapsed display continues through the switch. Relaunch midway and check the original start. Confirm one 15-minute row with 8 minutes left, 7 minutes right and right last. Repeat after restarting the phone and unlocking once.
-- [ ] Double tap Switch and Stop during a delayed refresh and check that old controls cannot modify a new segment. Try the same controls inside the app. Check the discard confirmation for an accidental start.
-- [ ] Check last-feed details are hidden by default and visible only after opting in. Check iOS privacy redaction and the dimmed Always-On Display if available. Test VoiceOver control order, side announcements and timer values. Confirm legibility with larger text, high contrast, Reduce Motion, light and dark appearance and landscape.
+Record a simultaneous video of both devices against the same clock or synchronise test clocks before each run. For at least five trials per network and app state, log the time the source changes locally, first receiving UI change, first receiving widget change, next alert change, and whether manual refresh or unlocking was needed. Calculate delays relative to the local change. Report median, maximum and timeouts separately. Do not count a manual refresh as automatic delivery. Avoid names, addresses and links in reports.
 
-### History and notifications
+| Environment | Start A → B | Switch B → A | Stop A → B | Widget and reminder delay |
+| --- | --- | --- | --- | --- |
+| Signed CloudKit Development on two iPhones | Unmeasured | Unmeasured | Unmeasured | Unmeasured |
 
-- [ ] Add a missed feed spanning midnight. Correct a side, insert and remove a switch, adjust seconds and try out-of-order times. Verify a single row under the start day, accurate totals, overlap warning and invalid-time rejection. Delete and undo. Relaunch and check persistence.
-- [ ] With the acceptance feed above, choose a three-hour interval. Expect **05:10** from the start and **05:25** from the end. Starting a feed at **05:00** must cancel the earlier request. A side switch must leave it cancelled.
-- [ ] Use a one-minute interval for delivery testing. Verify one audible alert with permission and sound enabled, both foregrounded and locked. Check denied permission, disabled sounds, Focus, Silent Mode, permission changes in Settings, time zone changes and daylight saving transitions. Do not assume an alert can bypass system restrictions.
-- [ ] Edit, delete, restore and sync the latest feed. Confirm the reminder is recalculated, never duplicated and never replayed for a past due time. Verify another iPhone with reminders disabled stays quiet.
-
-### Cloud recovery
-
-- [ ] Use a dedicated Apple test identity against the approved HTTPS service. Register by signing in, recover on a second phone, then verify the same feed IDs and timestamps after retrying an interrupted upload. Keep the app open on reconnect. A feed saved solely through the widget waits for the app to run.
-- [ ] Make conflicting edits offline. Sync both phones and check the server version wins with a visible notice. Delete offline, reconnect and verify no resurrection. Undo a deletion and verify both devices converge.
-- [ ] Sign out offline. Verify local access remains, another account cannot receive the history and erasing a local copy requires confirmation. Try Apple authorization revocation and an expired session. Test account deletion after a fresh sign-in, check session invalidation on the second phone and erase remaining local copies there.
-- [ ] Verify encrypted database contents, log redaction, access controls and a restore drill with the operator. Confirm a restored backup cannot reactivate deleted sessions or expose removed records. Repeat the main flows on the TestFlight build.
+No two-phone timings, physical iPhone passes, signed upgrades or live iCloud results can be inferred from an unsigned build or a simulator test.
