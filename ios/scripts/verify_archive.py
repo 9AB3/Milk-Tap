@@ -99,6 +99,8 @@ def verify_settings(entries, options, build):
             require(settings.get(key) == value, f"Incorrect {key} on {target}")
         flags = settings.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split()
         require("MILKTAP_PRODUCTION_CLOUD" in flags, f"Production flag missing from {target}")
+        require(("MILKTAP_APP" in flags) == (identifier == APP),
+                f"App-only intent handling configured incorrectly on {target}")
         all_flags = " ".join(flags) + " " + settings.get("OTHER_SWIFT_FLAGS", "")
         require(not re.search(r"(?:^|\s)(?:-D\s*)?(?:DEBUG|MILKTAP_CLOUD_LAB)\b", all_flags),
                 f"Debug/lab compilation flag on {target}")
@@ -203,7 +205,7 @@ def verify_offline(host, signatures):
 
 def verify_production(host, signature):
     require(host.get("NSSupportsLiveActivities") is True, "Live Activities missing")
-    require(host.get("MilkTapCloudMode") == "productionSamples", "Expected production sample mode")
+    require(host.get("MilkTapCloudMode") == "productionPersonal", "Expected production personal history mode")
     require(host.get("MilkTapCloudContainer") == CONTAINER, "Unexpected CloudKit container")
     require(host.get("CKSharingSupported") is True, "CloudKit invitation handling missing")
     modes = host.get("UIBackgroundModes")

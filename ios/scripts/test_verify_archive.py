@@ -118,12 +118,18 @@ class ExportTests(unittest.TestCase):
                 "CONFIGURATION": "Release", "MARKETING_VERSION": gate.marketing_version(),
                 "CURRENT_PROJECT_VERSION": BUILD, "PRODUCT_BUNDLE_IDENTIFIER": bundle,
                 "MILK_TAP_CLOUD_CONTAINER": gate.CONTAINER, "MILK_TAP_APP_GROUP": gate.GROUP,
-                "DEVELOPMENT_TEAM": TEAM_ID, "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "MILKTAP_PRODUCTION_CLOUD",
+                "DEVELOPMENT_TEAM": TEAM_ID,
+                "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "MILKTAP_PRODUCTION_CLOUD" + (
+                    " MILKTAP_APP" if bundle == gate.APP else ""
+                ),
             }})
         gate.verify_settings(entries, export_options(), BUILD)
         for target in entries:
             for field, wrong in [
                 ("CONFIGURATION", "Debug"), ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", ""),
+                ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "MILKTAP_PRODUCTION_CLOUD" + (
+                    " MILKTAP_APP" if target["target"] == "MilkTapWidget" else ""
+                )),
                 ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "MILKTAP_PRODUCTION_CLOUD DEBUG"),
                 ("OTHER_SWIFT_FLAGS", "-D MILKTAP_CLOUD_LAB"), ("OTHER_SWIFT_FLAGS", "-DDEBUG"),
                 ("DEVELOPMENT_TEAM", "OTHER"), ("MILK_TAP_CLOUD_CONTAINER", "wrong"),
@@ -223,13 +229,27 @@ class DistributionTests(unittest.TestCase):
     def verify(self, path=None):
         gate.verify(path or self.archive, "production", self.options, BUILD)
 
-    def test_archive_and_re_signed_ipa_are_checked_independently(self):
-        self.verify()
+    def package(self):
         path = self.archive.parent / "MilkTap.ipa"
         with zipfile.ZipFile(path, "w") as ipa:
             for item in self.root.rglob("*"):
                 if item.is_file():
                     ipa.write(item, Path("Payload") / item.relative_to(self.root))
+        return path
+
+    def test_previous_sample_release_cannot_pass_as_personal_distribution(self):
+        file = self.app / "Info.plist"
+        info = gate.read_plist(file)
+        self.assertEqual(info["MilkTapCloudMode"], "productionPersonal")
+        info["MilkTapCloudMode"] = "productionSamples"
+        file.write_bytes(plistlib.dumps(info))
+        for artifact in (self.archive, self.package()):
+            with self.subTest(artifact=artifact.suffix), self.assertRaisesRegex(ValueError, "personal history"):
+                self.verify(artifact)
+
+    def test_archive_and_re_signed_ipa_are_checked_independently(self):
+        self.verify()
+        path = self.package()
         self.verify(path)
         with patch.dict(self.signatures[self.app.name], {"aps-environment": "development"}):
             with self.assertRaises(ValueError):

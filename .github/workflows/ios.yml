@@ -29,7 +29,7 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
             -derivedDataPath "$RUNNER_TEMP/MilkTapRelease" build
           host="$RUNNER_TEMP/MilkTapRelease/Build/Products/Release-iphoneos/MilkTap.app"
-          test "$(plutil -extract MilkTapCloudMode raw "$host/Info.plist")" = productionSamples
+          test "$(plutil -extract MilkTapCloudMode raw "$host/Info.plist")" = productionPersonal
           test "$(plutil -extract MilkTapCloudContainer raw "$host/Info.plist")" = iCloud.com.spectatore.MilkTap
           test "$(plutil -extract CKSharingSupported raw "$host/Info.plist")" = true
           test -d "$host/PlugIns/MilkTapWidget.appex"
@@ -44,8 +44,7 @@ jobs:
               flags = values["SWIFT_ACTIVE_COMPILATION_CONDITIONS"].split()
               assert "MILKTAP_PRODUCTION_CLOUD" in flags and "DEBUG" not in flags and "MILKTAP_CLOUD_LAB" not in flags
               assert values["MILK_TAP_CLOUD_CONTAINER"] == "iCloud.com.spectatore.MilkTap"
-              if name == "MilkTap":
-                  assert "MILKTAP_APP" in flags
+              assert ("MILKTAP_APP" in flags) == (name == "MilkTap")
           PY
       - name: Compile fictional CloudKit configuration without signing or launching
         run: |
