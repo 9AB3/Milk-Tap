@@ -1,0 +1,198 @@
+import CloudKit
+import XCTest
+@testable import MilkTap
+
+/// Exercise the coordinator's real queue, interruption and delivery state.
+/// The temporary store is unbound, so refresh only drains scheduled work.
+final class InvitationCoordinatorTests: XCTestCase {
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let contact = " partner@example.org "
+    private let pending = PartnerInfo(shareTag: "saved", name: nil, accepted: false,
+                                      url: URL(string: "https://www.icloud.com/share/fixture"))
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    @MainActor
+    private func coordinator() -> CloudCoordinator {
+        let store = TrackerStore(fileURL: directory.appendingPathComponent("invitation-test.json"))
+        return CloudCoordinator(store: store)
+    }
+
+    @MainActor
+    func testConfirmedInvitationRunsBetweenRefreshesAndDuplicateTapCannotReplaceIt() async {
+        let cloud = coordinator()
+        let service = InvitationService()
+        service.saved = .success(pending)
+        service.reads = [.success(nil), .success(pending)]
+        var order: [String] = []
+        cloud.scheduleSync {
+            await Task.yield()
+            order.append("sync")
+        }
+        cloud.submitInvitation(contact) {
+            order.append("invite")
+            return service.operation
+        }
+        cloud.submitInvitation("other@example.org") {
+            XCTFail("Repeated confirmation must not enqueue another invitation")
+            return service.operation
+        }
+        XCTAssertEqual(cloud.invitation.stage, .queued)
+        XCTAssertEqual(cloud.invitationContact, contact)
+        cloud.scheduleSync { XCTFail("Superseded refresh should be coalesced") }
+        cloud.scheduleSync {
+            order.append("refresh")
+            XCTAssertEqual(service.writes, 1)
+            try await cloud.recoverOwner(service.operation)
+        }
+        await cloud.refresh()
+
+        XCTAssertEqual(order, ["sync", "invite", "refresh"])
+        XCTAssertEqual(cloud.invitation.status, .pending)
+        XCTAssertEqual(cloud.invitation.delivery?.url, pending.url)
+        XCTAssertTrue(cloud.invitationContact.isEmpty)
+        XCTAssertFalse(cloud.busy)
+        XCTAssertEqual(service.writes, 1)
+    }
+
+    @MainActor
+    func testImmediateBackgroundRecoveryCannotHideFailedSaveOrClearContact() async {
+        let cloud = coordinator()
+        let service = InvitationService()
+        let error = NSError(domain: CKErrorDomain, code: CKError.Code.networkFailure.rawValue)
+        service.saved = .failure(error)
+        service.reads = [.success(nil), .success(nil)]
+        cloud.submitInvitation(contact) { service.operation }
+        cloud.scheduleSync { try await cloud.recoverOwner(service.operation) }
+        await cloud.refresh()
+
+        XCTAssertEqual(service.events.suffix(2), [.save, .read])
+        XCTAssertEqual(cloud.invitation.status, .failed)
+        XCTAssertEqual(cloud.invitation.failure, InvitationFailure(error, stage: .save))
+        XCTAssertEqual(cloud.invitationContact, contact)
+        XCTAssertNil(cloud.invitation.delivery)
+
+        // Only a confirmed retry can clear the failed attempt.
+        service.reads = [.success(nil)]
+        service.saved = .success(pending)
+        cloud.submitInvitation(cloud.invitationContact) { service.operation }
+        await cloud.refresh()
+        XCTAssertNil(cloud.invitation.failure)
+        XCTAssertEqual(cloud.invitation.delivery?.url, pending.url)
+        XCTAssertTrue(cloud.invitationContact.isEmpty)
+    }
+
+    @MainActor
+    func testRestartRecoversDelayedPendingShareWithoutResendingOrCreatingAnother() async {
+        let service = InvitationService()
+        service.saved = .success(pending)
+        let original = coordinator()
+        original.submitInvitation(contact) { service.operation }
+        await original.refresh()
+        original.dismissDelivery()
+        XCTAssertEqual(original.invitation.status, .pending)
+        XCTAssertNil(original.invitation.delivery)
+
+        let reopened = coordinator()
+        let partial = PartnerInfo(shareTag: pending.shareTag, name: nil, accepted: false, url: nil)
+        service.reads = [.failure(InvitationProblem.notReady), .success(partial), .success(pending)]
+        reopened.scheduleSync { try await reopened.recoverOwner(service.operation) }
+        await reopened.refresh()
+        XCTAssertEqual(reopened.invitation.status, .pending)
+        XCTAssertEqual(reopened.partner, pending)
+        XCTAssertNil(reopened.invitation.delivery)
+        reopened.sendInvitation()
+        XCTAssertEqual(reopened.invitation.delivery?.url, pending.url)
+        reopened.dismissDelivery()
+
+        var cancelled: [String] = []
+        service.onCancel = { cancelled.append($0) }
+        reopened.cancelOwner { service.operation }
+        await reopened.refresh()
+        XCTAssertEqual(cancelled, [pending.shareTag])
+        XCTAssertEqual(reopened.invitation.status, .ready)
+        XCTAssertNil(reopened.invitation.delivery)
+        XCTAssertNil(reopened.partner)
+        XCTAssertEqual(service.writes, 1)
+    }
+
+    @MainActor
+    func testExpiredRecoveryShowsFailureUntilAValidLinkIsRecovered() async {
+        let cloud = coordinator()
+        let service = InvitationService()
+        let partial = PartnerInfo(shareTag: pending.shareTag, name: nil, accepted: false, url: nil)
+        service.reads = [.success(partial), .success(nil), .success(nil), .success(nil)]
+        cloud.scheduleSync { try await cloud.recoverOwner(service.operation) }
+        await cloud.refresh()
+        XCTAssertEqual(cloud.invitation.failure, InvitationFailure(InvitationProblem.missingURL, stage: .recover))
+        XCTAssertEqual(cloud.partner, partial)
+
+        service.reads = [.success(pending)]
+        cloud.scheduleSync { try await cloud.recoverOwner(service.operation) }
+        await cloud.refresh()
+        XCTAssertEqual(cloud.invitation.status, .pending)
+        XCTAssertEqual(cloud.partner, pending)
+        XCTAssertNil(cloud.invitation.delivery)
+        XCTAssertEqual(service.writes, 0)
+    }
+
+    @MainActor
+    func testQueuedCancellationCannotRemoveAChangedShare() async {
+        let cloud = coordinator()
+        let service = InvitationService()
+        let connected = PartnerInfo(shareTag: "new", name: nil, accepted: true, url: nil)
+        service.reads = [.success(pending), .success(connected)]
+        cloud.scheduleSync { try await cloud.recoverOwner(service.operation) }
+        await cloud.refresh()
+        cloud.scheduleSync { try await cloud.recoverOwner(service.operation) }
+        cloud.cancelOwner { service.operation } // The fake fails any unexpected deletion.
+        await cloud.refresh()
+        XCTAssertEqual(cloud.invitation.failure?.stage, .cancel)
+        XCTAssertEqual(cloud.partner, connected)
+        XCTAssertNil(cloud.invitation.delivery)
+    }
+
+    @MainActor
+    func testPausingWhileQueuedExplainsInterruptionAndRetainsContact() async throws {
+        let cloud = coordinator()
+        let service = InvitationService()
+        cloud.scheduleSync { await Task.yield() }
+        cloud.submitInvitation(contact) { service.operation }
+        cloud.pause()
+        await cloud.refresh()
+        XCTAssertEqual(cloud.invitation.failure, InvitationFailure(InvitationProblem.paused, stage: .queued))
+        XCTAssertEqual(cloud.invitationContact, contact)
+        XCTAssertTrue(service.events.isEmpty)
+        XCTAssertFalse(try cloud.store.read().syncEnabled)
+        XCTAssertFalse(cloud.busy)
+    }
+
+    @MainActor
+    func testUnconfiguredInvitationFailsVisiblyBeforeAccessingAnAccount() async {
+        let cloud = coordinator()
+        XCTAssertFalse(cloud.configured)
+        cloud.invite(contact)
+        await cloud.refresh()
+        XCTAssertEqual(cloud.invitation.status, .failed)
+        XCTAssertEqual(cloud.invitation.failure, InvitationFailure(InvitationProblem.configuration, stage: .account))
+        XCTAssertEqual(cloud.invitationContact, contact)
+        XCTAssertNil(cloud.invitation.delivery)
+    }
+
+    @MainActor
+    func testSyncCannotTurnDuplicateWarningIntoApparentSuccessForADifferentAccount() async {
+        let cloud = coordinator()
+        let service = InvitationService()
+        service.reads = [.success(pending), .success(pending)]
+        cloud.submitInvitation(contact) { service.operation }
+        cloud.scheduleSync { try await cloud.recoverOwner(service.operation) }
+        await cloud.refresh()
+        XCTAssertEqual(cloud.partner, pending)
+        XCTAssertEqual(cloud.invitation.failure, InvitationFailure(InvitationProblem.existing, stage: .recover))
+        XCTAssertEqual(cloud.invitationContact, contact)
+        XCTAssertNil(cloud.invitation.delivery)
+        XCTAssertEqual(service.writes, 0)
+    }
+}

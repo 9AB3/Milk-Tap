@@ -36,11 +36,15 @@ final class CloudCoordinator: ObservableObject {
 
     func request() {
         guard configured, (try? store.read().binding) != nil else { return }
-        if flight != nil { requested = true; return }
-        run { try await self.synchronize() }
+        scheduleSync { try await self.synchronize() }
     }
 
-    @Published private(set) var partner: PartnerInfo?
+    @Published private(set) var invitation = InvitationState()
+    @Published private(set) var acceptanceFailure: InvitationFailure?
+    @Published private(set) var accepting = false
+    private let receipt = AcceptanceReceipt<CKShare.Metadata>()
+    @Published var invitationContact = ""
+    var partner: PartnerInfo? { invitation.partner }
     @Published private(set) var missingZone = false
     struct ExistingShare: Identifiable {
         let id = UUID()
@@ -51,7 +55,6 @@ final class CloudCoordinator: ObservableObject {
     }
     @Published var existingShare: ExistingShare?
     private var accountObservation: AnyCancellable?
-    private var requested = false
     private var flight: Task<Void, Never>?
     private var retry: Task<Void, Never>?
     private var retries = 0
@@ -59,34 +62,118 @@ final class CloudCoordinator: ObservableObject {
     private var backgroundID = UIBackgroundTaskIdentifier.invalid
     private var lastAccountEvent = UUID()
 
-    private func run(_ work: @escaping @MainActor () async throws -> Void) {
-        guard flight == nil, container != nil else { return }
+    typealias Work = @MainActor () async throws -> Void
+    private enum Operation { case normal, invitation(UUID), acceptance }
+    private var waiting: [(Operation, Work)] = []
+    private var nextSync: Work?
+    private var invitationID: UUID?
+    private var deadline: Task<Void, Never>?
+
+    // Foregrounding, path changes and silent pushes can all arrive while
+    // a confirmation is on screen. Coalesce refreshes, never user actions.
+    func scheduleSync(_ work: @escaping Work) {
+        if flight != nil { nextSync = work }
+        else { run(.normal, work) }
+    }
+
+    private func run(_ operation: Operation = .normal, _ work: @escaping Work) {
+        if flight != nil {
+            waiting.append((operation, work))
+            return
+        }
         retry?.cancel()
         busy = true
-        issue = nil
+        if case .normal = operation { issue = nil }
+        if case .acceptance = operation { acceptanceFailure = nil }
         backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Refresh Milk Tap") { [weak self] in
-            self?.flight?.cancel()
+            self?.interrupt(InvitationProblem.interrupted)
             self?.endBackgroundTask()
         }
         flight = Task {
             defer {
                 self.endBackgroundTask()
-                self.busy = false
                 self.flight = nil
-                if self.requested {
-                    self.requested = false
-                    self.request()
+                if !self.waiting.isEmpty {
+                    let next = self.waiting.removeFirst()
+                    self.run(next.0, next.1)
+                } else if let sync = self.nextSync {
+                    self.nextSync = nil
+                    self.run(.normal, sync)
+                } else {
+                    self.busy = false
                 }
             }
+            if case .invitation(let id) = operation, id != self.invitationID { return }
             do {
+                try Task.checkCancellation()
                 try await work()
                 self.retries = 0
-            } catch is CancellationError {
-                // The durable outbox remains available to the next launch.
             } catch {
-                self.handle(error)
+                switch operation {
+                case .invitation(let id):
+                    if self.invitationID == id {
+                        self.invitation.fail(error, at: self.invitation.stage ?? .account)
+                        self.handleIdentityError(error)
+                    }
+                case .acceptance:
+                    if !Task.isCancelled {
+                        self.acceptanceFailure = InvitationFailure(error, stage: .accept)
+                        self.handleIdentityError(error)
+                    }
+                case .normal:
+                    if !Task.isCancelled { self.handle(error) }
+                }
+            }
+            if case .invitation(let id) = operation, self.invitationID == id {
+                self.deadline?.cancel()
+                self.invitationID = nil
+                if let unfinished = self.invitation.stage {
+                    self.invitation.fail(InvitationProblem.interrupted, at: unfinished)
+                }
             }
             self.onChange?()
+        }
+    }
+
+    private func handleIdentityError(_ error: Error) {
+        switch error {
+        case CloudFailure.wrongAccount, CloudFailure.signedOut, CloudFailure.removed,
+             CloudFailure.privateZoneMissing:
+            handle(error)
+        default: break
+        }
+    }
+
+    private func interrupt(_ reason: InvitationProblem) {
+        if let stage = invitation.stage { invitation.fail(reason, at: stage) }
+        if accepting {
+            acceptanceFailure = InvitationFailure(reason, stage: .accept)
+            accepting = false
+        }
+        invitationID = nil
+        deadline?.cancel()
+        waiting.removeAll()
+        nextSync = nil
+        flight?.cancel()
+    }
+
+    private func submit(_ step: InvitationStage, _ work: @escaping Work) {
+        // A repeated tap observes the same operation and its visible result.
+        guard invitationID == nil else { return }
+        let id = UUID()
+        invitationID = id
+        invitation.begin(flight == nil ? step : .queued)
+        deadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(45)) } catch { return }
+            guard let self, self.invitationID == id else { return }
+            let stage = self.invitation.stage ?? .queued
+            self.invitation.fail(InvitationProblem.timedOut, at: stage)
+            self.invitationID = nil
+            if stage != .queued { self.flight?.cancel() }
+        }
+        run(.invitation(id)) {
+            self.invitation.begin(step)
+            try await work()
         }
     }
 
@@ -105,9 +192,13 @@ final class CloudCoordinator: ObservableObject {
     private func accountChanged() {
         lastAccountEvent = UUID()
         existingShare = nil
-        flight?.cancel()
+        let hadInvitation = invitation.stage != nil || invitation.failure != nil || partner != nil
+        interrupt(.accountChanged)
+        receipt.clear()
+        invitation = InvitationState()
+        if hadInvitation { invitation.fail(InvitationProblem.accountChanged, at: .account) }
+        invitationContact = ""
         registered.removeAll()
-        partner = nil
         InvitationInbox.shared.pending = nil
         // Remove participant content from normal access while the new identity
         // is unknown. Resuming requires another explicit connection.
@@ -119,7 +210,7 @@ final class CloudCoordinator: ObservableObject {
         retry?.cancel()
         do {
             try store.update { $0.disconnect() }
-            partner = nil
+            invitation.clearAccess()
             confirmedSync = nil
             missingZone = false
             issue = reason
@@ -135,10 +226,14 @@ final class CloudCoordinator: ObservableObject {
     private func synchronize() async throws {
         let zone = try channel()
         try await zone.verifyAccount()
-        if !zone.binding.shared { try await zone.ensurePrivateZone(allowCreation: false) }
-        let other = try await zone.partner()
+        if zone.binding.shared {
+            guard let other = try await zone.partner() else { throw CloudFailure.removed }
+            try Task.checkCancellation()
+            invitation.observe(other)
+        } else {
+            try await recoverOwner(OwnerInvitation(transport: CloudKitInvitation(zone)))
+        }
         try Task.checkCancellation()
-        partner = other
         missingZone = false
         let current = try store.read()
         guard current.binding == zone.binding, current.syncEnabled else { return }
@@ -160,14 +255,13 @@ final class CloudCoordinator: ObservableObject {
             registered.insert(binding)
             backgroundIssue = nil
         } catch {
-            backgroundIssue = "Background updates are unavailable. Open Milk Tap or tap Sync Now to refresh."
+            backgroundIssue = "Background updates are unavailable. Open Milk Tap or tap Sync now to refresh."
         }
     }
 
     func pause() {
-        flight?.cancel()
+        interrupt(.paused)
         retry?.cancel()
-        requested = false
         confirmedSync = nil
         do {
             try store.update { $0.syncEnabled = false }
@@ -186,10 +280,13 @@ final class CloudCoordinator: ObservableObject {
             let binding = snapshot.binding ?? SyncBinding(accountID: id, zoneName: self.configuration.zoneName,
                                                           ownerName: CKCurrentUserDefaultName, shared: false)
             let zone = try CloudKitZone(container: container, binding: binding, store: self.store)
+            let other: PartnerInfo?
             if !binding.shared {
                 try await zone.ensurePrivateZone(allowCreation: snapshot.binding == nil || recreate)
+                other = try await OwnerInvitation(transport: CloudKitInvitation(zone)).recover()
+            } else {
+                other = try await zone.partner()
             }
-            let other = try await zone.partner()
             try await zone.verifyAccount()
             // A replacement phone might already have an unrelated local log.
             // Obtain explicit consent before uploading it into an existing share.
@@ -210,23 +307,94 @@ final class CloudCoordinator: ObservableObject {
         }
     }
 
+    private func ownerInvitation() throws -> OwnerInvitation {
+        let channel = try channel()
+        guard !channel.binding.shared else { throw InvitationProblem.existing }
+        return OwnerInvitation(transport: CloudKitInvitation(channel))
+    }
+
     func invite(_ address: String) {
-        run {
-            let channel = try self.channel()
-            guard try self.store.read().syncEnabled else { throw CloudFailure.interrupted }
-            try await channel.verifyAccount()
-            let info = try await channel.invite(address.trimmingCharacters(in: .whitespacesAndNewlines))
+        let original = try? store.read().binding
+        submitInvitation(address) {
+            guard self.configured else { throw InvitationProblem.configuration }
+            let state = try self.store.read()
+            guard state.binding == original else { throw InvitationProblem.accountChanged }
+            guard state.syncEnabled else { throw InvitationProblem.paused }
+            return try self.ownerInvitation()
+        }
+    }
+
+    func submitInvitation(_ address: String,
+                          using service: @escaping @MainActor () throws -> OwnerInvitation) {
+        guard invitationID == nil else { return }
+        acceptanceFailure = nil
+        invitationContact = address
+        submit(.account) {
+            guard self.partner == nil else { throw InvitationProblem.existing }
+            let client = try service()
+            let info = try await client.create(address, progress: { stage in
+                if !Task.isCancelled { self.invitation.begin(stage) }
+            }, observed: { info in
+                if !Task.isCancelled { self.invitation.observe(info) }
+            })
             try Task.checkCancellation()
-            self.partner = info
+            self.invitationContact = ""
+            self.invitation.finish(info, present: !info.accepted)
+        }
+    }
+
+    func checkInvitation() {
+        submit(.recover) {
+            let client = try self.ownerInvitation()
+            try await client.transport.verify()
+            let info = try await client.recover(expectShare: true, confirmAbsence: true) {
+                if !Task.isCancelled { self.invitation.observe($0) }
+            }
+            try Task.checkCancellation()
+            guard let info else {
+                self.invitation = InvitationState()
+                self.invitation.fail(InvitationProblem.noInvitation, at: .recover)
+                return
+            }
+            self.invitation.finish(info, present: false)
+        }
+    }
+
+    func dismissInvitationWarning() {
+        guard invitation.stage == nil, let partner, partner.usable else { return }
+        invitation.finish(partner, present: false)
+    }
+
+    func sendInvitation() { invitation.send() }
+    func dismissDelivery() { invitation.delivery = nil }
+
+    // Refresh is read-only. A partial view or short-lived absence cannot
+    // erase a just-confirmed invitation or overwrite a failed attempt.
+    func recoverOwner(_ client: OwnerInvitation) async throws {
+        do {
+            let info = try await client.recover(expectShare: partner != nil, confirmAbsence: partner?.accepted == true) { value in
+                if !Task.isCancelled { self.invitation.observe(value) }
+            }
+            try Task.checkCancellation()
+            if let info {
+                invitation.observe(info)
+            } else if partner?.accepted == true {
+                invitation.clearAccess()
+                issue = "Sharing has ended. Your history remains in iCloud."
+            }
+        } catch let problem as InvitationProblem where problem == .notReady || problem == .missingURL {
+            if invitation.stage == nil && invitation.failure == nil {
+                invitation.fail(problem, at: .recover, passive: true)
+            }
         }
     }
 
     func openLink(_ value: String) {
         guard let container, let url = InvitationPolicy.privateURL(value) else {
-            issue = Self.message(CloudFailure.invalidInvitation)
+            acceptanceFailure = InvitationFailure(CloudFailure.invalidInvitation, stage: .accept)
             return
         }
-        run {
+        run(.acceptance) {
             _ = try await CloudKitZone.account(container)
             let metadata = try await container.shareMetadata(for: url)
             _ = try CloudKitZone.validate(metadata, container: container)
@@ -239,9 +407,15 @@ final class CloudCoordinator: ObservableObject {
     // device. Never guess between multiple shared zones.
     func join(_ invitation: CKShare.Metadata?, snapshot: TrackerState, includeLocal: Bool,
               joined: @escaping @MainActor () -> Void) {
-        guard let container, snapshot.isSample == store.samples else { return }
+        guard let container, snapshot.isSample == store.samples else {
+            acceptanceFailure = InvitationFailure(InvitationProblem.configuration, stage: .accept)
+            return
+        }
+        guard !accepting else { return }
+        accepting = true
         let event = lastAccountEvent
-        run {
+        run(.acceptance) {
+            defer { self.accepting = false }
             let account = try await CloudKitZone.account(container)
             guard snapshot.ownerAccountID == nil || snapshot.ownerAccountID == account else {
                 throw CloudFailure.wrongAccount
@@ -255,7 +429,8 @@ final class CloudCoordinator: ObservableObject {
             }
             guard snapshot.active == nil else { throw TrackerError.alreadyRunning }
             if snapshot.binding != nil {
-                guard try await self.channel().partner() == nil else { throw CloudFailure.alreadySharing }
+                let ownerShare = try self.ownerInvitation()
+                guard try await ownerShare.recover() == nil else { throw CloudFailure.alreadySharing }
             }
             if let invitation {
                 _ = try await CloudKitZone.policy(for: invitation).acceptIfNeeded(
@@ -264,13 +439,15 @@ final class CloudCoordinator: ObservableObject {
                     guard try await CloudKitZone.account(container) == account else {
                         throw CloudFailure.wrongAccount
                     }
-                    _ = try await container.accept(invitation)
+                    try await self.receipt.submit(invitation, account: account) {
+                        _ = try await container.accept(invitation)
+                    }
                 }
             }
             let zone = try await CloudKitZone.acceptedZone(in: container, owner: owner)
             let binding = SyncBinding(accountID: account, zoneName: zone.zoneName, ownerName: zone.ownerName, shared: true)
             let channel = try CloudKitZone(container: container, binding: binding, store: self.store)
-            _ = try await channel.partner()
+            let other = try await channel.acceptedPartner()
             try await channel.verifyAccount()
             guard event == self.lastAccountEvent else { throw CloudFailure.interrupted }
             try self.store.update { current in
@@ -281,24 +458,42 @@ final class CloudCoordinator: ObservableObject {
                 // requested a copy of completed feeds in the shared history.
                 try current.connect(binding, includeLocal: includeLocal)
             }
+            self.receipt.clear()
+            self.invitation.finish(other, present: false)
+            self.invitationContact = ""
             self.onChange?()
             joined()
-            try await self.synchronize()
+            self.request()
         }
     }
 
     func stopSharing() {
-        run {
-            let zone = try self.channel()
-            try await zone.verifyAccount()
-            try await zone.endSharing(expectedTag: self.partner?.shareTag)
-            try Task.checkCancellation()
-            self.partner = nil
-            if zone.binding.shared {
+        let participant = (try? store.read().binding?.shared) == true
+        if participant {
+            let original = try? store.read().binding
+            submit(.cancel) {
+                let zone = try self.channel()
+                guard zone.binding == original else { throw InvitationProblem.accountChanged }
+                try await zone.verifyAccount()
+                try await zone.endSharing(expectedTag: nil)
+                try Task.checkCancellation()
+                self.invitation = InvitationState()
                 self.disconnect("You left sharing. This iPhone’s own history is available again.")
-            } else {
-                self.issue = "Sharing stopped. Your history is still available to you."
             }
+        } else {
+            cancelOwner { try self.ownerInvitation() }
+        }
+    }
+
+    func cancelOwner(using service: @escaping @MainActor () throws -> OwnerInvitation) {
+        let tag = partner?.shareTag
+        submit(.cancel) {
+            guard let tag, tag == self.partner?.shareTag else { throw TrackerError.historyChanged }
+            try await service().transport.cancel(expectedTag: tag)
+            try Task.checkCancellation()
+            self.invitation = InvitationState()
+            self.invitationContact = ""
+            self.issue = "Sharing stopped. Your history is still available to you."
         }
     }
 
@@ -307,7 +502,7 @@ final class CloudCoordinator: ObservableObject {
         if let ck = error as? CKError {
             switch ck.code {
             case .quotaExceeded:
-                return "iCloud storage is full. Your changes are saved here. Free space and tap Sync Now."
+                return "iCloud storage is full. Your changes are saved here. Free space and tap Sync now."
             case .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited, .zoneBusy:
                 return "Waiting for connection. Changes are saved on this iPhone."
             case .notAuthenticated:
@@ -327,7 +522,7 @@ final class CloudCoordinator: ObservableObject {
         case CloudFailure.alreadySharing: return "Finish your existing sharing arrangement first."
         case CloudFailure.invalidInvitation:
             return "No matching private invitation. Check the Apple Account or ask your partner for a new link."
-        case CloudFailure.invalidRecord: return "Sync failed. A record couldn’t be verified. Your changes are saved here. Try Sync Now."
+        case CloudFailure.invalidRecord: return "Sync failed. A record couldn’t be verified. Your changes are saved here. Try Sync now."
         default: return "iCloud unavailable. Your changes are saved here. Try again later."
         }
     }
@@ -344,7 +539,7 @@ final class CloudCoordinator: ObservableObject {
         case CloudFailure.privateZoneMissing: missingZone = true
         case CloudFailure.removed:
             if participant { disconnect(reason); return }
-            partner = nil
+            invitation.clearAccess()
         default: break
         }
         if participant && (code == .userDeletedZone || code == .zoneNotFound || code == .permissionFailure ||

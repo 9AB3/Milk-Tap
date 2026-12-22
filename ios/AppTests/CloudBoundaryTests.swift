@@ -191,7 +191,7 @@ final class CloudBoundaryTests: XCTestCase {
         let invalid = CloudCoordinator.message(CloudFailure.invalidRecord)
         XCTAssertTrue(invalid.contains("Sync failed"))
         XCTAssertTrue(invalid.contains("couldn’t be verified"))
-        XCTAssertTrue(invalid.contains("Sync Now"))
+        XCTAssertTrue(invalid.contains("Sync now"))
         XCTAssertEqual(CloudCoordinator.message(TrackerError.historyChanged),
                        TrackerError.historyChanged.localizedDescription)
     }

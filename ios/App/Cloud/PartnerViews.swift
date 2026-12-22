@@ -1,5 +1,7 @@
 import CloudKit
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 struct LabNotice: View {
     @ObservedObject var model: TrackerModel
@@ -40,7 +42,7 @@ private struct SyncConsent: ViewModifier {
                             Text("Sync combines this phone’s log with your existing iCloud history. If someone already has access, you’ll confirm before sharing with them.")
                         }
                         Text("A connected partner can read, edit, export and delete shared feeds. Your reminders and display settings stay on this iPhone.")
-                        Text("Pausing sync keeps existing iCloud records and partner access. You can end access in Manage Sharing.")
+                        Text("Pausing sync keeps existing iCloud records and partner access. You can end access in Manage sharing.")
                             .font(.subheadline).foregroundStyle(Color.milkSecondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -99,7 +101,7 @@ struct SyncRows: View {
                 }
         }
         if model.state.binding != nil && !model.state.syncEnabled {
-            Text("Edits stay here until you resume. Pausing keeps existing iCloud data and partner access. Use Manage Sharing to end access.")
+            Text("Edits stay here until you resume. Pausing keeps existing iCloud data and partner access. Use Manage sharing to end access.")
                 .font(.footnote)
         }
         if model.state.quarantinedChangeCount > 0 {
@@ -124,6 +126,12 @@ struct ExistingShareReview: ViewModifier {
         } message: { existing in
             Text("Your iCloud history is shared with \(existing.name ?? "an invited partner"). They can see, edit, export and delete all \(existing.snapshot.feeds.count) local feeds, any active timer and future feeds. Choose Keep separate to leave sync off.")
         }
+        .sheet(item: Binding(
+            get: { cloud.invitation.delivery },
+            set: { if $0 == nil { cloud.dismissDelivery() } }
+        )) { item in
+            InvitationActivitySheet(url: item.url)
+        }
     }
 }
 
@@ -139,10 +147,10 @@ struct SyncStatus: View {
             Text(warning).font(.footnote)
         }
         if cloud.busy {
-            ProgressView("Syncing…")
+            if cloud.invitation.stage == nil { ProgressView("Syncing…") }
         } else if model.state.binding != nil {
             if model.state.syncEnabled {
-                Button("Sync Now") { cloud.request() }
+                Button("Sync now") { cloud.request() }
                     .accessibilityIdentifier("sharing.sync")
             } else {
                 Text("Sharing paused").font(.subheadline.weight(.medium))
@@ -162,11 +170,13 @@ struct SyncStatus: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if recent && cloud.confirmedSync == date && !cloud.busy && changes == 0 &&
                         !model.state.awaitingHistoryMerge && cloud.issue == nil &&
-                        cloud.backgroundIssue == nil && model.state.syncEnabled {
+                        cloud.backgroundIssue == nil && model.state.syncEnabled &&
+                        cloud.invitation.stage == nil && cloud.invitation.failure == nil &&
+                        cloud.acceptanceFailure == nil {
                         Text("Up to date on this iPhone")
                     }
-                    if recent { Text("Last synced just now") }
-                    else { Text("Last synced \(date.formatted(date: .abbreviated, time: .shortened))") }
+                    if recent { Text("Last successful sync · just now") }
+                    else { Text("Last successful sync · \(date.formatted(date: .abbreviated, time: .shortened))") }
                 }
                 .font(.footnote)
                 .foregroundStyle(Color.milkSecondary)
@@ -175,79 +185,136 @@ struct SyncStatus: View {
     }
 }
 
+private struct InvitationActivitySheet: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+struct InvitationFailureView: View {
+    let failure: InvitationFailure
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Invitation failed", systemImage: "exclamationmark.triangle")
+                .font(.headline)
+                .accessibilityIdentifier("sharing.failed")
+            Text(failure.message).font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            DisclosureGroup("Technical details") {
+                Text(failure.details)
+                    .font(.system(.footnote, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .font(.footnote)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
 struct SharingRows: View {
     @ObservedObject var model: TrackerModel
     @ObservedObject var cloud: CloudCoordinator
-    @State private var contact = ""
     @State private var url = ""
     @State private var removing = false
     @State private var inviting = false
+    @State private var expanded = false
     @State private var recovering = false
     @State private var enabling = false
+    @State private var copied = false
+    @FocusState private var enteringContact: Bool
     private var participant: Bool { model.state.binding?.shared == true }
+    private var pending: Bool { !participant && cloud.partner?.accepted == false }
     private var removeLabel: String {
-        if participant { return "Leave Sharing" }
-        return cloud.partner?.accepted == false ? "Cancel Invitation" : "Remove Partner"
+        if participant { return "Leave sharing" }
+        return pending ? "Cancel invitation" : "Remove partner"
     }
 
     var body: some View {
-        if let person = cloud.partner {
-            Label(person.accepted ? "Connected to \(person.name ?? "your partner")" : "Invitation pending",
-                  systemImage: "person.2.fill")
-        } else if participant {
-            Label("Shared history", systemImage: "person.2")
+        if let step = cloud.invitation.stage {
+            ProgressView(step.progress)
+                .accessibilityIdentifier("sharing.progress")
         }
-        if participant || cloud.partner != nil {
+        if let failure = cloud.invitation.failure {
+            InvitationFailureView(failure: failure)
+            if cloud.partner?.usable == true {
+                Button("Dismiss warning") { cloud.dismissInvitationWarning() }
+            }
+        }
+        if let failure = cloud.acceptanceFailure {
+            InvitationFailureView(failure: failure)
+        }
+        if pending {
+            pendingRows
+        } else if participant || cloud.partner != nil {
+            Label("Connected to partner", systemImage: "person.2.fill")
+                .font(.headline)
+            if let name = cloud.partner?.name { Text(name).font(.subheadline) }
             management
         } else {
-            Text("Share feeding history").font(.headline)
-                .accessibilityIdentifier("sharing.title")
-            Text("Connect your partner so either of you can record a feed and see when your baby was last fed.")
-                .font(.subheadline).foregroundStyle(Color.milkSecondary)
+            if cloud.invitation.status == .ready && model.state.syncEnabled {
+                Label("Ready to invite", systemImage: "person.badge.plus")
+                    .font(.subheadline).foregroundStyle(Color.milkSecondary)
+            }
             invitation
+            if let failure = cloud.invitation.failure, model.state.syncEnabled,
+               [.save, .recover, .prepare, .cancel].contains(failure.stage) {
+                checkButton
+            }
             join
         }
         SyncStatus(model: model, cloud: cloud)
     }
 
     private var invitation: some View {
-        DisclosureGroup("Invite Partner") {
-            if !model.state.syncEnabled {
+        DisclosureGroup("Invite Partner", isExpanded: $expanded) {
+            if !model.state.syncEnabled && !SharedTracker.previewInvitationForm {
                 Button("Enable iCloud sync") { enabling = true }
                     .accessibilityIdentifier("sharing.enable")
                     .modifier(SyncConsent(model: model, reviewing: $enabling))
             } else {
-                Text("Enter your partner’s Apple Account email or phone. Apple looks it up so only that person can join.")
-                    .font(.footnote)
-                TextField("Email or phone", text: $contact)
+                TextField("Apple Account email or phone number", text: $cloud.invitationContact)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .keyboardType(.emailAddress)
+                    .focused($enteringContact)
+                    .privacySensitive()
                     .accessibilityIdentifier("sharing.contact")
-                Button("Create private invitation") { inviting = true }
-                    .disabled(contact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .confirmationDialog("Invite \(contact)?", isPresented: $inviting, titleVisibility: .visible) {
-                        Button("Invite Partner") {
-                            cloud.invite(contact)
-                            contact = ""
-                        }
-                    } message: {
-                        Text("You’ll both be able to read, edit, export and delete all earlier and future feeds, including breast sides, start and finish times and the active timer. Removing access keeps your history. Outside copies cannot be recalled.")
-                    }
+                Button {
+                    enteringContact = false
+                    inviting = true
+                } label: {
+                    Text("Invite Partner").font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("sharing.invite")
+                .disabled(cloud.invitationContact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .alert("Invite a partner?", isPresented: $inviting) {
+                    Button("Invite Partner") { cloud.invite(cloud.invitationContact) }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Only \(cloud.invitationContact) can join with this private link. You’ll both be able to read, edit, export and delete all past and future feeds, including breast sides, times and the active timer. Removing access can’t recall copies. Choose how to send the link next.")
+                }
             }
         }
-        .disabled((!cloud.configured && !SharedTracker.previewSharing) || cloud.busy)
+        .disabled(cloud.invitation.stage != nil)
+        .onAppear { if !cloud.invitationContact.isEmpty { expanded = true } }
     }
 
     private var join: some View {
         DisclosureGroup("Join Partner") {
-            Text("The TestFlight invitation installs Milk Tap. Open your partner’s separate iCloud link or paste it here to connect.")
+            Text("Open the private iCloud link from your partner or paste it here to review it.")
                 .font(.footnote)
             TextField("iCloud invitation link", text: $url)
                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            Button("Review invitation") {
-                cloud.openLink(url)
-                url = ""
-            }
-            .disabled(url.isEmpty)
+                .privacySensitive()
+            Button("Review invitation") { cloud.openLink(url) }
+                .disabled(url.isEmpty)
             Button("Reconnect to an accepted share") { recovering = true }
                 .sheet(isPresented: $recovering) { JoinReview(model: model, cloud: cloud, metadata: nil) }
         }
@@ -255,28 +322,64 @@ struct SharingRows: View {
     }
 
     @ViewBuilder
-    private var management: some View {
-        if let partner = cloud.partner, !participant, !partner.accepted, let link = partner.url {
-            ShareLink(item: link) { Label("Send private invitation", systemImage: "square.and.arrow.up") }
-        }
-        DisclosureGroup("Manage Sharing") {
-            if !participant, let partner = cloud.partner, !partner.accepted, let link = partner.url {
-                ShareLink(item: link) { Label("Resend Invitation", systemImage: "paperplane") }
+    private var pendingRows: some View {
+        Label("Invitation pending", systemImage: "person.crop.circle.badge.clock")
+            .font(.headline)
+        if let name = cloud.partner?.name { Text(name).font(.subheadline) }
+        if let link = cloud.partner?.invitationURL {
+            Button {
+                cloud.sendInvitation()
+            } label: {
+                Label("Send invitation", systemImage: "square.and.arrow.up")
             }
+            .disabled(cloud.invitation.stage != nil)
+            Button {
+                UIPasteboard.general.setItems([[UTType.url.identifier: link as NSURL]],
+                                               options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+                copied = true
+            } label: {
+                Label("Copy invitation link", systemImage: "doc.on.doc")
+            }
+            .disabled(cloud.invitation.stage != nil)
+            if copied {
+                Text("Link copied on this iPhone for five minutes.").font(.footnote)
+                    .task {
+                        do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                        copied = false
+                    }
+            }
+        }
+        if cloud.partner?.invitationURL == nil || cloud.invitation.failure != nil {
+            checkButton
+        }
+        removeButton
+    }
+
+    private var checkButton: some View {
+        Button("Check invitation") { cloud.checkInvitation() }
+            .disabled(cloud.invitation.stage != nil)
+    }
+
+    private var management: some View {
+        DisclosureGroup("Manage sharing") {
             Text(participant
                  ? "Leaving returns your original history to this iPhone. Your partner keeps the shared feeds."
                  : "You keep the feeds in your private iCloud history. Your partner loses access once their phone receives the change.")
                 .font(.footnote)
-            Button(removeLabel, role: .destructive) { removing = true }
-                .disabled(cloud.busy)
-                .confirmationDialog(participant ? "Leave this shared history?" : removeLabel + "?",
-                                    isPresented: $removing, titleVisibility: .visible) {
-                    Button(participant || cloud.partner?.accepted == false ? removeLabel : "Stop Sharing",
-                           role: .destructive) { cloud.stopSharing() }
-                } message: {
-                    Text("The link will no longer grant access. Unsent partner changes are set aside for an authorised rejoin. Previously exported copies remain outside Milk Tap.")
-                }
+            removeButton
         }
+    }
+
+    private var removeButton: some View {
+        Button(removeLabel, role: .destructive) { removing = true }
+            .disabled(cloud.invitation.stage != nil)
+            .confirmationDialog(participant ? "Leave this shared history?" : removeLabel + "?",
+                                isPresented: $removing, titleVisibility: .visible) {
+                Button(participant || pending ? removeLabel : "Stop Sharing",
+                       role: .destructive) { cloud.stopSharing() }
+            } message: {
+                Text("The link will no longer grant access. Unsent partner changes are set aside for an authorised rejoin. Previously exported copies remain outside Milk Tap.")
+            }
     }
 }
 
@@ -328,6 +431,7 @@ private struct JoinReview: View {
                                 Text("Merge copies").tag(true)
                             }
                             .pickerStyle(.segmented)
+                            .disabled(cloud.accepting)
                             Text(include
                                  ? "Add copies of \(model.state.feeds.count) completed feeds once the shared log arrives. Copies stay with your partner after you leave. Duplicates are skipped."
                                  : "Your \(model.state.feeds.count) local feeds will be set aside on this phone. They won’t be sent to your partner.")
@@ -338,7 +442,7 @@ private struct JoinReview: View {
                     }
                 }
                 if cloud.busy { ProgressView("Connecting…") }
-                if let issue = cloud.issue { Text(issue) }
+                if let failure = cloud.acceptanceFailure { InvitationFailureView(failure: failure) }
                 Button(metadata == nil ? "Reconnect" : "Accept invitation") {
                     cloud.join(metadata, snapshot: model.state, includeLocal: include) { dismiss() }
                 }
@@ -349,9 +453,12 @@ private struct JoinReview: View {
             .navigationTitle("Join Partner")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.disabled(cloud.accepting)
+                }
             }
         }
+        .interactiveDismissDisabled(cloud.accepting)
         .tint(.milkSage)
     }
 }

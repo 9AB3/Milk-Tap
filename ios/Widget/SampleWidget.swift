@@ -25,7 +25,7 @@ struct SampleWidget: Widget {
                 } else {
                     Text("Open Milk Tap")
                         .font(.subheadline.weight(.medium))
-                        .accessibilityHint("Enable the sample widget in Partner Sharing.")
+                        .accessibilityHint("Enable the sample widget in Share feeding history.")
                 }
             }
             .lineLimit(1)

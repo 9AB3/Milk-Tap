@@ -72,7 +72,7 @@ struct SampleSharingView: View {
                 Text("Each example starts at 02:00. Switch adds 10 minutes and Stop adds 15. The timer ticks between steps. These are simulated times.")
                     .font(.footnote).foregroundStyle(Color.milkSecondary)
                 if state.binding == nil {
-                    Text("Local practice only. Connect in Partner Sharing to try both phones.")
+                    Text("Local practice only. Connect in Share feeding history to try both phones.")
                         .font(.footnote.bold())
                 } else if !state.syncEnabled || !state.pendingChanges.isEmpty || cloud.issue != nil {
                     Text(!state.syncEnabled ? "Sharing paused" : "Waiting for sync")

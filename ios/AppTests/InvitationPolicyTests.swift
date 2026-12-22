@@ -81,6 +81,113 @@ final class InvitationPolicyTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testColdAndWarmReviewWaitForTheInvitedOwnerWithoutReaccepting() async throws {
+        let config = CloudConfiguration.productionPersonal
+        let invited = CKRecordZone.ID(zoneName: config.zoneName, ownerName: "owner")
+        let unrelated = CKRecordZone.ID(zoneName: config.zoneName, ownerName: "other")
+        let inbox = CloudInbox<InvitationPolicy>(configuration: config)
+        var accepts = 0
+        for source in [InvitationSource.coldLaunch, .runningScene] {
+            let invitation = InvitationPolicy(
+                containerID: CloudConfiguration.containerID,
+                shareID: CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: invited),
+                publicPermission: .none, role: .privateUser, permission: .readWrite,
+                status: source == .coldLaunch ? .pending : .accepted, owner: invited.ownerName
+            )
+            inbox.receive(invitation, via: source)
+            await Task.yield() // The UI can attach after cold-launch delivery.
+            XCTAssertEqual(inbox.source, source)
+            let reviewed = try XCTUnwrap(inbox.pending)
+            let owner = try await reviewed.acceptIfNeeded(
+                expectedContainer: CloudConfiguration.containerID, expectedZone: config.zoneName
+            ) { accepts += 1 }
+            var reads = 0
+            var waits = 0
+            let selected = try await InvitationZoneLookup.resolve(
+                owner: owner, zoneName: config.zoneName, wait: { _ in waits += 1 }
+            ) {
+                reads += 1
+                return reads < 3 ? [unrelated] : [unrelated, invited]
+            }
+            XCTAssertEqual(selected, invited)
+            XCTAssertEqual(reads, 3)
+            XCTAssertEqual(waits, 2)
+            XCTAssertEqual(accepts, 1)
+            inbox.pending = nil
+        }
+    }
+
+    @MainActor
+    func testRetryAfterAcceptanceOnlyReusesTheExactSuccessfulReviewAndAccount() async throws {
+        let receipt = AcceptanceReceipt<NSObject>()
+        let first = NSObject()
+        let other = NSObject()
+        var writes = 0
+        do {
+            try await receipt.submit(first, account: "A") {
+                writes += 1
+                throw CloudFailure.unavailable
+            }
+            XCTFail("A failed accept cannot count as a receipt")
+        } catch CloudFailure.unavailable {}
+        try await receipt.submit(first, account: "A") { writes += 1 }
+        try await receipt.submit(first, account: "A") { XCTFail("Do not replay a successful accept") }
+        try await receipt.submit(first, account: "B") { writes += 1 }
+        try await receipt.submit(other, account: "B") { writes += 1 }
+        receipt.clear()
+        try await receipt.submit(other, account: "B") { writes += 1 }
+        XCTAssertEqual(writes, 5)
+    }
+
+    func testMissingAndAmbiguousSharedZonesNeverSelectAnotherOwner() async throws {
+        let name = CloudConfiguration.productionPersonal.zoneName
+        let a = CKRecordZone.ID(zoneName: name, ownerName: "a")
+        let b = CKRecordZone.ID(zoneName: name, ownerName: "b")
+        let sample = CKRecordZone.ID(zoneName: SampleClock.zoneName, ownerName: "owner")
+        for owner in ["owner", nil] {
+            var reads = 0
+            do {
+                _ = try await InvitationZoneLookup.resolve(owner: owner, zoneName: name, wait: { _ in }) {
+                    reads += 1
+                    return [a, b, sample]
+                }
+                XCTFail("Cannot infer consent to use another history")
+            } catch CloudFailure.invalidInvitation {}
+            XCTAssertEqual(reads, owner == nil ? 1 : 3)
+        }
+        let reconnected = try await InvitationZoneLookup.resolve(owner: nil, zoneName: name) { [sample, b] }
+        XCTAssertEqual(reconnected, b)
+    }
+
+    @MainActor
+    func testDeniedAcceptancePropagatesWithoutRetryOrGrantingAccess() async throws {
+        let name = CloudConfiguration.productionPersonal.zoneName
+        let zone = CKRecordZone.ID(zoneName: name, ownerName: "owner")
+        let id = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zone)
+        var accepts = 0
+        for permission in [CKShare.ParticipantPermission.readOnly, .readWrite] {
+            let invitation = InvitationPolicy(containerID: container, shareID: id, publicPermission: .none,
+                                              role: .privateUser, permission: permission, status: .pending,
+                                              owner: zone.ownerName)
+            do {
+                _ = try await invitation.acceptIfNeeded(expectedContainer: container, expectedZone: name) {
+                    accepts += 1
+                    throw NSError(domain: CKErrorDomain, code: CKError.Code.permissionFailure.rawValue)
+                }
+                XCTFail("Refused and read-only invitations must never grant access")
+            } catch CloudFailure.invalidInvitation {
+                XCTAssertEqual(permission, .readOnly)
+                XCTAssertEqual(accepts, 0)
+            } catch {
+                XCTAssertEqual(permission, .readWrite)
+                XCTAssertEqual((error as NSError).domain, CKErrorDomain)
+                XCTAssertEqual((error as NSError).code, CKError.Code.permissionFailure.rawValue)
+            }
+        }
+        XCTAssertEqual(accepts, 1)
+    }
+
     func testPastedLinksAreConfinedToICloudAndNeverBecomeProofOfAccess() {
         XCTAssertNotNil(InvitationPolicy.privateURL(" https://www.icloud.com/share/fictional \n"))
         for input in ["", "https://malicious.example", "http://www.icloud.com/abc", "https://noticloud.com/abc",

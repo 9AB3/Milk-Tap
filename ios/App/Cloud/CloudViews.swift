@@ -4,9 +4,11 @@ struct PartnerSection: View {
     @ObservedObject var model: TrackerModel
 
     var body: some View {
-        Section("Partner Sharing") {
+        Section("Share feeding history") {
             if model.cloud.configured || SharedTracker.previewSharing {
                 SharingRows(model: model, cloud: model.cloud)
+            } else if CloudConfiguration.compiled == .productionPersonal {
+                InvitationFailureView(failure: InvitationFailure(InvitationProblem.configuration, stage: .account))
             } else {
                 Label("Feeds stay on this iPhone. Sharing is unavailable in this build.", systemImage: "person.2")
                     .font(.subheadline).foregroundStyle(Color.milkSecondary)

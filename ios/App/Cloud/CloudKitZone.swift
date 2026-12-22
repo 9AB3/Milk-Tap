@@ -70,14 +70,19 @@ struct CloudKitZone: ZoneTransport {
     }
 
     // A shared zone is never created from the participant's phone.
-    func ensurePrivateZone(allowCreation: Bool) async throws {
+    @discardableResult
+    func ensurePrivateZone(allowCreation: Bool) async throws -> Bool {
         guard !binding.shared else { throw CloudFailure.interrupted }
         do {
-            _ = try await db.recordZone(for: zone)
+            let recordZone = try await db.recordZone(for: zone)
+            guard let reference = recordZone.share else { return false }
+            guard reference.recordID == shareID else { throw InvitationProblem.invalidShare }
+            return true
         } catch let error as CKError where [.zoneNotFound, .unknownItem, .userDeletedZone].contains(error.code) {
             guard allowCreation else { throw CloudFailure.privateZoneMissing }
             try await verifyAccount()
             _ = try await db.save(CKRecordZone(zoneID: zone))
+            return false
         }
     }
 

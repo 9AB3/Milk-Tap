@@ -86,6 +86,95 @@ final class ZoneExchangeTests: XCTestCase {
         } catch CloudFailure.interrupted {}
     }
 
+    @MainActor
+    func testAcceptedPartnerCanRecordAndEditAfterBothStoresReopen() async throws {
+        let config = CloudConfiguration.productionPersonal
+        let server = SimulatedZone(name: config.zoneName)
+        func open(_ account: String) -> TrackerStore {
+            TrackerStore(fileURL: directory.appendingPathComponent(account).appendingPathComponent("tracker.json"))
+        }
+        // Reconstruct the exchange solely from disk, without calling connect
+        // or copying any token, timer or session from a previous instance.
+        func reopened(_ account: String) throws -> ZoneExchange {
+            let store = open(account)
+            let binding = try XCTUnwrap(store.read().binding)
+            XCTAssertEqual(binding.accountID, account)
+            XCTAssertEqual(binding.shared, account == "guest")
+            XCTAssertEqual(binding.ownerName, server.zone.ownerName)
+            try config.requireConsent(store, binding: binding)
+            return ZoneExchange(store: store, binding: binding, transport: server)
+        }
+
+        let existing = Feed(segments: [.init(side: .left, start: start.addingTimeInterval(-7200),
+                                              end: start.addingTimeInterval(-6300))])
+        let owner = SyncBinding(accountID: "owner", zoneName: config.zoneName,
+                                ownerName: server.zone.ownerName, shared: false)
+        try open("owner").update {
+            try $0.apply(.save(existing))
+            try $0.connect(owner, includeLocal: true)
+        }
+        try await reopened("owner").exchange {}
+        let invitation = InvitationPolicy(
+            containerID: CloudConfiguration.containerID,
+            shareID: CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: server.zone),
+            publicPermission: .none, role: .privateUser, permission: .readWrite,
+            status: .pending, owner: server.zone.ownerName
+        )
+        var accepted = false
+        let invitedOwner = try await invitation.acceptIfNeeded(
+            expectedContainer: CloudConfiguration.containerID, expectedZone: config.zoneName
+        ) {
+            XCTAssertNil(try open("guest").read().binding)
+            accepted = true
+        }
+        let selected = try await InvitationZoneLookup.resolve(owner: invitedOwner, zoneName: config.zoneName) {
+            XCTAssertTrue(accepted)
+            return [server.zone]
+        }
+        try open("guest").update {
+            try $0.connect(SyncBinding(accountID: "guest", zoneName: selected.zoneName,
+                                       ownerName: selected.ownerName, shared: true), includeLocal: false)
+        }
+        try await reopened("guest").exchange {}
+        XCTAssertEqual(try open("guest").read().feeds, [existing])
+
+        // The participant writes, the owner switches and the participant
+        // finishes, each from a freshly opened tracker with its persisted token.
+        let started = try open("guest").update { try $0.apply(.start(.right), now: start) }
+        let first = try XCTUnwrap(started.active)
+        try await reopened("guest").exchange {}
+        try await reopened("owner").exchange {}
+        XCTAssertEqual(try open("owner").read().active, first)
+        try open("owner").update { try $0.apply(.switchSide(first.revision), now: start.addingTimeInterval(600)) }
+        try await reopened("owner").exchange {}
+        try await reopened("guest").exchange {}
+        let switched = try XCTUnwrap(open("guest").read().active)
+        XCTAssertEqual(switched.start, start)
+        XCTAssertEqual(switched.side, .left)
+        try open("guest").update { try $0.apply(.stop(switched.revision), now: start.addingTimeInterval(1500)) }
+        try await reopened("guest").exchange {}
+        try await reopened("owner").exchange {}
+        let completed = try XCTUnwrap(open("owner").read().feeds.first)
+        XCTAssertEqual(completed.id, first.id)
+        XCTAssertEqual(completed.duration, 1500)
+
+        let edited = Feed(id: first.id, segments: [
+            .init(side: .right, start: start, end: start.addingTimeInterval(720)),
+            .init(side: .left, start: start.addingTimeInterval(720), end: start.addingTimeInterval(1500))
+        ])
+        try open("guest").update { try $0.apply(.save(edited)) }
+        try await reopened("guest").exchange {}
+        try await reopened("owner").exchange {}
+        for account in ["owner", "guest"] {
+            let phone = try reopened(account)
+            let state = try phone.store.read()
+            XCTAssertEqual(state.feeds, [edited, existing])
+            XCTAssertNotNil(state.changeToken)
+            XCTAssertTrue(state.pendingChanges.isEmpty)
+            XCTAssertNil(state.active)
+        }
+    }
+
     func testGeneratedExerciseThroughRealExchangeWithSimulatedZone() async throws {
         let server = SimulatedZone(name: SampleClock.zoneName)
         func exercise(_ name: String, shared: Bool) throws -> ZoneExchange {

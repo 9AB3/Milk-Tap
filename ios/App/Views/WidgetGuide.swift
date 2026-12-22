@@ -66,7 +66,7 @@ struct WidgetGuide: View {
     }
 
     private var partnerNote: some View {
-        Label("After joining a partner, turn on Show last feed on each iPhone to allow shared widgets. Updates can take time. Open Milk Tap and use Sync Now if needed.",
+        Label("After joining a partner, turn on Show last feed on each iPhone to allow shared widgets. Updates can take time. Open Milk Tap and use Sync now if needed.",
               systemImage: "person.2")
             .font(.footnote)
             .foregroundStyle(Color.milkSecondary)

@@ -36,4 +36,43 @@ final class PartnerConsentTests: XCTestCase {
         throw XCTSkip("Only a disposable Simulator history may be used.")
         #endif
     }
+
+    @MainActor
+    func testConfirmedInvitationFailureKeepsContactAndExplainsTheFailure() throws {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchEnvironment["MILK_TAP_UI_TEST"] = UUID().uuidString
+        app.launchEnvironment["MILK_TAP_PARTNER_UI_TEST"] = "1"
+        app.launchEnvironment["MILK_TAP_INVITATION_UI_TEST"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["home.settings"].waitForExistence(timeout: 12))
+        app.buttons["home.settings"].tap()
+        let invite = app.buttons["Invite Partner"].firstMatch
+        if !invite.waitForExistence(timeout: 4) || !invite.isHittable { app.swipeUp() }
+        XCTAssertTrue(invite.waitForExistence(timeout: 5))
+        invite.tap()
+        let contact = app.textFields["sharing.contact"].firstMatch
+        if !contact.waitForExistence(timeout: 4) || !contact.isHittable { app.swipeUp() }
+        XCTAssertTrue(contact.waitForExistence(timeout: 5))
+        contact.tap()
+        let address = "parent@example.org"
+        contact.typeText(address)
+        let submit = app.buttons["sharing.invite"].firstMatch
+        if !submit.isHittable { app.swipeUp() }
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        submit.tap()
+        let confirm = app.alerts.buttons["Invite Partner"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.tap()
+        // No CloudKit entitlements in this offline Simulator configuration.
+        let failure = app.staticTexts["Sharing is unavailable in this build. Update Milk Tap or report the technical details in TestFlight."]
+        XCTAssertTrue(failure.waitForExistence(timeout: 6))
+        XCTAssertTrue(contact.waitForExistence(timeout: 5))
+        XCTAssertEqual(contact.value as? String, address)
+        XCTAssertTrue(app.buttons["Technical details"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["Up to date on this iPhone"].exists)
+        #else
+        throw XCTSkip("Only a disposable Simulator history may be used.")
+        #endif
+    }
 }

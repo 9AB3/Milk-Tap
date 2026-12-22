@@ -33,6 +33,16 @@ enum SharedTracker {
         #endif
     }
 
+    // Exercise an actual failed confirmation without ever enabling cloud
+    // access or changing the temporary store’s consent or account binding.
+    static var previewInvitationForm: Bool {
+        #if DEBUG && targetEnvironment(simulator) && !MILKTAP_CLOUD_LAB
+        previewSharing && ProcessInfo.processInfo.environment["MILK_TAP_INVITATION_UI_TEST"] == "1"
+        #else
+        false
+        #endif
+    }
+
     static var samplesAvailable: Bool {
         #if DEBUG && targetEnvironment(simulator) && !MILKTAP_CLOUD_LAB
         // The UI test only opens a temporary sample store. It never changes
