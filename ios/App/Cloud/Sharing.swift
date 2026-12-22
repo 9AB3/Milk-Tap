@@ -156,10 +156,15 @@ extension NotificationDelegate {
         InvitationInbox.shared.receive(metadata)
     }
 
-    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any])
+    nonisolated func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any])
         async -> UIBackgroundFetchResult {
-        guard SharedTracker.isCloudLab, CKNotification(fromRemoteNotificationDictionary: userInfo) != nil,
-              let store = try? SharedTracker.open(), let model = try? TrackerModel.shared(store)
+        guard SharedTracker.isCloudLab, CKNotification(fromRemoteNotificationDictionary: userInfo) != nil
+        else { return .noData }
+        return await refreshSharedHistory()
+    }
+
+    @MainActor private func refreshSharedHistory() async -> UIBackgroundFetchResult {
+        guard let store = try? SharedTracker.open(), let model = try? TrackerModel.shared(store)
         else { return .noData }
         let revision = model.state.contentRevision
         await model.cloud.refresh()
