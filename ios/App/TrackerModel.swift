@@ -12,16 +12,35 @@ final class TrackerModel: ObservableObject {
     @Published private(set) var schedulingFailed = false
     private let store: TrackerStore
     private let monitor = NWPathMonitor()
-    let cloud: CloudAccount
+    let cloud: CloudCoordinator
+    @Published private(set) var readable = true
+    private static var current: TrackerModel?
+
+    static func shared(_ store: TrackerStore) throws -> TrackerModel {
+        if let current, current.store.fileURL == store.fileURL {
+            current.reload()
+            return current
+        }
+        let opened = try TrackerModel(store: store)
+        current = opened
+        return opened
+    }
+
+    static func intentDidCommit(_ store: TrackerStore) async {
+        // LiveActivityIntent can launch the app without a scene.
+        guard let model = try? shared(store) else { return }
+        model.cloud.request()
+    }
 
     init(store: TrackerStore) throws {
         self.store = store
         state = try store.read()
-        cloud = CloudAccount(store: store)
+        cloud = CloudCoordinator(store: store)
         cloud.onChange = { [weak self] in self?.reload() }
+        guard SharedTracker.isCloudLab else { return }
         monitor.pathUpdateHandler = { [weak self] path in
             if path.status == .satisfied {
-                Task { @MainActor [weak self] in self?.cloud.sync() }
+                Task { @MainActor [weak self] in self?.cloud.request() }
             }
         }
         monitor.start(queue: DispatchQueue(label: "MilkTap.Connectivity"))
@@ -31,46 +50,42 @@ final class TrackerModel: ObservableObject {
 
     func activate() {
         // A widget action can finish while the application is suspended.
-        reload()
-        cloud.sync()
+        reload(force: true)
+        cloud.request()
         Task { await refreshPermissions() }
     }
 
-    private func reload() {
+    func reload(force: Bool = false) {
         do {
             let latest = try store.read()
+            readable = true
+            let changed = latest.contentRevision != state.contentRevision || state.binding != latest.binding ||
+                state.settings != latest.settings || state.needsPrivacyChoice != latest.needsPrivacyChoice
             if latest != state { state = latest }
-            reconcile()
+            if changed || force { reconcile() }
         } catch {
+            readable = false
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func commit(_ changes: (inout TrackerState) throws -> Void) throws {
+        let displayed = state
+        state = try store.update { current in
+            guard current.binding == displayed.binding, current.contentRevision == displayed.contentRevision,
+                  current.settings == displayed.settings else { throw TrackerError.historyChanged }
+            try changes(&current)
         }
     }
 
     @discardableResult
     func perform(_ action: TrackerAction) -> Bool {
         do {
-            let displayed = state
-            state = try store.update { current in
-                // A network response may already have committed while its
-                // main-actor callback is waiting behind this button action.
-                let editedID: UUID?
-                switch action {
-                case .save(let feed): editedID = feed.id
-                case .delete(let id): editedID = id
-                default: editedID = nil
-                }
-                if let id = editedID {
-                    guard current.accountID == displayed.accountID,
-                          current.mutationID(for: id) == displayed.mutationID(for: id)
-                    else { throw TrackerError.historyChanged }
-                }
-                try current.apply(action)
-            }
-            reconcile()
-            switch action {
-            case .save, .delete, .stop: cloud.sync()
-            default: break
-            }
+            try commit { try $0.apply(action) }
+            if case .start = action { reconcile(starting: state.active?.id) }
+            else { reconcile() }
+            if case .settings = action { return true }
+            cloud.request()
             return true
         } catch {
             reload()
@@ -79,11 +94,58 @@ final class TrackerModel: ObservableObject {
         }
     }
 
-    private func reconcile() {
+    func choosePrivacy(_ enabled: Bool) {
+        do {
+            try commit { $0.choosePrivacy(enabled) }
+            reconcile()
+        } catch {
+            reload()
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func resolve(_ conflict: FeedConflict, using choice: ConflictResolution, at end: Date) {
+        do {
+            guard end <= Date() else { throw TrackerError.futureFeed }
+            try commit { try $0.resolve(conflict, using: choice, now: end) }
+            reconcile()
+            cloud.request()
+        } catch {
+            reload()
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func importFeeds(_ feeds: [Feed]) throws -> Int {
+        var count = 0
+        do {
+            try commit { count = try $0.importFeeds(feeds) }
+        } catch {
+            reload()
+            throw error
+        }
+        reconcile()
+        if count > 0 { cloud.request() }
+        return count
+    }
+
+    func enableLiveActivity() {
+        guard let id = state.active?.id else { return }
+        Task {
+            await FeedActivities.shared.reconcile(store, starting: id)
+            objectWillChange.send()
+        }
+    }
+
+    private func reconcile(starting: UUID? = nil) {
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.environment["MILK_TAP_UI_TEST"] != nil { return }
         #endif
         SharedTracker.refreshWidget()
+        Task {
+            await FeedActivities.shared.reconcile(store, starting: starting)
+            objectWillChange.send()
+        }
         Task {
             do {
                 try await ReminderScheduler.shared.reconcile(store)

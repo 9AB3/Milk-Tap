@@ -9,5 +9,5 @@ MILK_TAP_PRIVACY_URL =
 MARKETING_VERSION = 1.0.0
 CURRENT_PROJECT_VERSION = 1
 
-// Per-developer signing and server configuration stays out of git.
+// Per-developer signing and lab configuration stays out of git.
 #include? "Local.xcconfig"

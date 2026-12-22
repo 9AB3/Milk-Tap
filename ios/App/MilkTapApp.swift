@@ -53,7 +53,7 @@ private struct LaunchView: View {
             #else
             store = try SharedTracker.open()
             #endif
-            model = try TrackerModel(store: store)
+            model = try TrackerModel.shared(store)
             problem = nil
         } catch {
             problem = error.localizedDescription
@@ -87,22 +87,47 @@ private struct Dashboard: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        HomeView(model: model)
-            .alert("Milk Tap", isPresented: Binding(
-                get: { model.errorMessage != nil },
-                set: { if !$0 { model.errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(model.errorMessage ?? "")
-            }
-            .task(id: phase) {
-                guard phase == .active else { return }
-                model.activate()
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(180)) } catch { return }
-                    model.cloud.sync()
+        Group {
+            if model.readable {
+                HomeView(model: model)
+                    .disabled(phase != .active)
+                    .opacity(phase == .background ? 0 : 1)
+            } else {
+                ContentUnavailableView {
+                    Label("History unavailable", systemImage: "lock")
+                } description: {
+                    Text("Unlock this iPhone to access saved feeds.")
+                } actions: {
+                    Button("Try again") { model.activate() }
                 }
             }
+        }
+        .background(Color.milkBackground.ignoresSafeArea())
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            model.reload()
+        }
+        .onChange(of: phase, initial: true) { _, stage in
+            if stage == .active { model.activate() }
+        }
+        .alert("Milk Tap", isPresented: Binding(
+            get: { model.errorMessage != nil },
+            set: { if !$0 { model.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.errorMessage ?? "")
+        }
+        .alert("Show feed details on this Lock Screen?", isPresented: Binding(
+            get: { model.state.needsPrivacyChoice && model.errorMessage == nil && phase == .active },
+            set: { _ in }
+        )) {
+            Button("Keep hidden", role: .cancel) { model.choosePrivacy(false) }
+            Button("Show details") { model.choosePrivacy(true) }
+        } message: {
+            Text("Anyone nearby may see the last side and time since the feed started. For shared feeds this also allows active timer details. You can change this in Settings.")
+        }
+        #if DEBUG
+        .modifier(InvitationPresenter(model: model))
+        #endif
     }
 }

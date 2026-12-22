@@ -1,0 +1,141 @@
+#if DEBUG
+import CloudKit
+import UIKit
+
+extension CloudKitZone {
+    private func readShare() async throws -> CKShare? {
+        do {
+            guard let share = try await db.record(for: shareID) as? CKShare else { throw CloudFailure.invalidRecord }
+            guard share.publicPermission == .none,
+                  share.participants.filter({ $0.role != .owner && $0.acceptanceStatus != .removed }).count <= 1
+            else { throw CloudFailure.invalidInvitation }
+            return share
+        } catch let error as CKError where error.code == .unknownItem {
+            return nil
+        }
+    }
+
+    func partner() async throws -> PartnerInfo? {
+        let share = try await readShare()
+        let other: CKShare.Participant
+        if binding.shared {
+            guard let share, let me = share.currentUserParticipant, me.role == .privateUser,
+                  me.permission == .readWrite, me.acceptanceStatus == .accepted
+            else { throw CloudFailure.removed }
+            other = share.owner
+        } else {
+            guard let person = share?.participants.first(where: {
+                $0.role == .privateUser && $0.acceptanceStatus != .removed
+            }) else { return nil }
+            other = person
+        }
+        let name = other.userIdentity.nameComponents.flatMap {
+            let value = PersonNameComponentsFormatter.localizedString(from: $0, style: .short)
+            return value.isEmpty ? nil : value
+        }
+        return PartnerInfo(name: name, accepted: other.acceptanceStatus == .accepted,
+                           url: binding.shared ? nil : share?.url)
+    }
+
+    // Resolve a single Apple Account privately. The address is never stored
+    // in local history, an app record or an invitation URL created by us.
+    func invite(_ address: String) async throws -> PartnerInfo {
+        guard !binding.shared, try await partner() == nil else { throw CloudFailure.alreadySharing }
+        let person: CKShare.Participant
+        if address.contains("@") {
+            person = try await container.shareParticipant(forEmailAddress: address)
+        } else {
+            person = try await container.shareParticipant(forPhoneNumber: address)
+        }
+        guard person.userIdentity.userRecordID?.recordName != binding.accountID else {
+            throw CloudFailure.invalidInvitation
+        }
+        let share = try await readShare() ?? CKShare(recordZoneID: zone)
+        guard share.participants.allSatisfy({ $0.role == .owner || $0.acceptanceStatus == .removed })
+        else { throw CloudFailure.alreadySharing }
+        share[CKShare.SystemFieldKey.title] = "Milk Tap" as NSString
+        share.publicPermission = .none
+        person.permission = .readWrite
+        share.addParticipant(person)
+        try await verifyAccount()
+        guard try store.read().binding == binding else { throw CloudFailure.interrupted }
+        let saved = try await db.modifyRecords(saving: [share], deleting: [],
+                                               savePolicy: .ifServerRecordUnchanged, atomically: true)
+        guard let result = saved.saveResults[shareID] else { throw CloudFailure.invalidInvitation }
+        _ = try result.get()
+        guard let info = try await partner() else { throw CloudFailure.invalidInvitation }
+        return info
+    }
+
+    func endSharing() async throws {
+        guard try await partner() != nil else { throw CloudFailure.removed }
+        try await verifyAccount()
+        // CloudKit removes only the calling participant when they delete a
+        // share in their shared database. Never delete the zone or its feeds.
+        _ = try await db.deleteRecord(withID: shareID)
+    }
+
+    static func validate(_ metadata: CKShare.Metadata, container: CKContainer) throws -> String {
+        guard metadata.containerIdentifier == container.containerIdentifier,
+              metadata.share.recordID.recordName == CKRecordNameZoneWideShare,
+              metadata.share.recordID.zoneID.zoneName == family,
+              metadata.share.publicPermission == .none, metadata.participantRole == .privateUser,
+              metadata.participantPermission == .readWrite,
+              [.pending, .accepted].contains(metadata.participantStatus),
+              let owner = metadata.ownerIdentity.userRecordID?.recordName
+        else { throw CloudFailure.invalidInvitation }
+        return owner
+    }
+
+    static func acceptedZone(in container: CKContainer, owner: String?) async throws -> CKRecordZone.ID {
+        let zones = try await container.sharedCloudDatabase.allRecordZones().map(\.zoneID).filter {
+            $0.zoneName == family && (owner == nil || owner == $0.ownerName)
+        }
+        guard zones.count == 1, let zone = zones.first else { throw CloudFailure.invalidInvitation }
+        return zone
+    }
+}
+
+@MainActor
+final class InvitationInbox: ObservableObject {
+    static let shared = InvitationInbox()
+    @Published var pending: CKShare.Metadata?
+
+    func receive(_ metadata: CKShare.Metadata) {
+        guard SharedTracker.isCloudLab else { return }
+        pending = metadata
+    }
+}
+
+final class InvitationScene: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
+        InvitationInbox.shared.receive(metadata)
+    }
+}
+
+extension NotificationDelegate {
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        if SharedTracker.isCloudLab {
+            config.delegateClass = InvitationScene.self
+            if let metadata = options.cloudKitShareMetadata { InvitationInbox.shared.receive(metadata) }
+        }
+        return config
+    }
+
+    func application(_ application: UIApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
+        InvitationInbox.shared.receive(metadata)
+    }
+
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any])
+        async -> UIBackgroundFetchResult {
+        guard SharedTracker.isCloudLab, CKNotification(fromRemoteNotificationDictionary: userInfo) != nil,
+              let store = try? SharedTracker.open(), let model = try? TrackerModel.shared(store)
+        else { return .noData }
+        let revision = model.state.contentRevision
+        await model.cloud.refresh()
+        return model.state.contentRevision != revision ? .newData : .noData
+    }
+}
+#endif
