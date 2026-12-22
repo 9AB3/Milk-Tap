@@ -6,7 +6,7 @@ Check which history is open before exporting or importing. While connected to a 
 
 ## Make a protected copy
 
-1. Finish the current feed if you want it in the file. For a connected history, check **Settings → Partner Sharing**, use **Sync Now** and wait for pending changes to clear so recent updates can arrive. You can also export offline. The file includes every completed feed currently visible on this iPhone, with original identifiers, sides, switches and times.
+1. Finish the current feed if you want it in the file. For a connected history, check **Settings → Share feeding history**, use **Sync now** and wait for pending changes to clear so recent updates can arrive. You can also export offline. The file includes every completed feed currently visible on this iPhone, with original identifiers, sides, switches and times.
 2. In **Settings → iCloud and data → Export Feeding History**, enter and confirm a unique passphrase of at least 12 characters. Keep the passphrase separately. Milk Tap has no way to recover it.
 3. Tap **Encrypt and choose location**. Choose **On My iPhone** or a secure local drive in Files. Keep health information out of iCloud Drive. Anyone with both the file and passphrase can read its contents.
 4. Keep an independent copy on protected local storage outside the phone before replacing it. A file kept only on the original phone can be lost with that phone.
@@ -35,7 +35,7 @@ For a replacement phone, keep the previous installation intact until you have ch
 | --- | --- |
 | Local only | Transfer the encrypted copy to the replacement phone and follow the import steps. Leave **iCloud sync** off to keep the imported feeds local. |
 | Owner’s iCloud history | Use the original Apple Account, then **Settings → iCloud and data → iCloud sync → Enable sync**. If a partner already has access, check the disclosure before choosing **Sync and share**. Let the download finish before considering an import. |
-| Joined partner’s history | Use the invited Apple Account and **Settings → Partner Sharing → Join Partner → Reconnect to an accepted share**. Review who has access and choose **Reconnect**. If access ended, ask the owner for a new private invitation. |
+| Joined partner’s history | Use the invited Apple Account and **Settings → Share feeding history → Join Partner → Reconnect to an accepted share**. Review who has access and choose **Reconnect**. If access ended, ask the owner for a new private invitation. |
 | Local history set aside when joining | On the original participant phone this returns after leaving or detected revocation. A replacement phone cannot retrieve that local copy through the partner’s share. Use its separate protected export or the participant’s own previously synchronised private history. |
 
 When joining with records already on the new phone, **Keep separate** leaves them out of the shared history. **Merge copies** adds eligible completed feeds after the shared download finishes. Use the [partner guide](TestFlight.md) to review the consequences before choosing.

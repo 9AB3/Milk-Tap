@@ -8,10 +8,10 @@ Apple approval is unverified. Review [the privacy and compliance considerations]
 
 ## Start here
 
-1. Check the [CloudKit schema](docs/CloudKit.md) in the existing container and deploy the reviewed changes to Production manually before testing sync.
+1. Check the [CloudKit setup](docs/CloudKit.md) in the existing container. The invitation fix uses the existing Production schema.
 2. Follow the [signing and release guide](docs/Release.md) to refresh the host profile in Codemagic if needed and run **Milk Tap | TestFlight** on `feature/milk-tap-ios`.
 3. Use [the external TestFlight guide and draft review notes](docs/TestFlight.md) to request beta review and invite the partner. Update the existing installation in place.
-4. On the iPhones, open **Settings → Partner Sharing**. The TestFlight email installs the app. A separate private iCloud invitation connects the ordinary trackers. Run [checks A–F](docs/Verification.md) with fictional entries first.
+4. On the iPhones, open **Settings → Share feeding history → Invite Partner**. The TestFlight email installs the app. A separate private iCloud invitation connects the ordinary trackers. Run [checks A–F](docs/Verification.md) with fictional entries first.
 
 Neither parent needs a development device, local Mac or Milk Tap account. The [original brief](Milk-Tap-Brief.md) is historical. The current app uses Apple services directly for optional sync and sharing. It has no separate login or backend.
 

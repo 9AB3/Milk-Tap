@@ -16,11 +16,25 @@
 
 ### A · Private invitation and history choice
 
-1. A opens **Settings → Partner Sharing → Invite Partner**. Choose **Enable iCloud sync** when offered. Read the scope of existing and future records before tapping **Enable sync**. Wait for the initial exchange. Alternatively A can choose **Settings → iCloud and data → iCloud sync → Enable sync** before opening **Invite Partner**.
-2. Enter B's Apple Account email or phone and tap **Create private invitation**. Review the recipient and read/write permissions. Confirm **Invite Partner**. Expect **Invitation pending**. Choose **Send private invitation** and send the link directly to B via Messages, AirDrop or another supported method.
-3. B opens the private iCloud link, reviews it and cancels once. B's previous history must remain intact. Reopen, verify the sender, choose **Keep separate** and tap **Accept invitation**. If routing fails, record the failure and try **Join Partner → Review invitation** with the pasted link. Treat that as a separate recovery path.
-4. Check **Connected to** on both phones, with the name where available. B now sees A's earlier feed. B's distinct local entry remains outside the shared history. On each phone, choose **Keep hidden** at the widget privacy prompt. Confirm details stay hidden and the phones retain their independent reminder choices. Record the delay before A learns of acceptance. **Last synced** describes a local exchange and cannot prove the other device received it.
-5. In a separate run after F, repeat with **Merge copies** to include B’s completed entries. Confirm each intended record appears once and that the owner retains copies after B leaves. Also attempt joining with a local feed running. Verify the app preserves it and requires B to finish before switching histories.
+1. On A enable **Settings → iCloud and data → iCloud sync → Enable sync** and wait for a successful exchange. On a separate local-only run try **Invite Partner → Enable iCloud sync** and confirm **Enable sync** after reviewing what will upload.
+2. Use the trials below to test each outcome. Open **Settings → Share feeding history → Invite Partner**. Enter B’s Apple Account email, tap **Invite Partner**, review the recipient and read/write access, then confirm **Invite Partner**. Watch for **Finding Apple Account…**, **Creating private invitation…** and **Preparing invitation…**. Transitions may be brief.
+3. Expect **Invitation pending** and an automatic iOS share sheet with the private link. A must choose how to send it. If creation fails, expect a persistent explanation and the original contact for correction. **Returning to a blank form or showing only “Up to date on this iPhone” fails this test.** After confirming cancellation, repeat with B’s Apple Account phone number and country code.
+4. Use **Send invitation** to send B the current link privately via Messages and again via Mail. With Milk Tap closed, B opens the link in Messages. Expect the app to launch into review. Cancel and verify the original history remains. With the app running, reopen the link from Mail. Check the sender and permissions, choose **Keep separate** and tap **Accept invitation**. If routing fails, record the failure and test **Join Partner → Review invitation** with the pasted link separately.
+5. Check the connection and last successful sync on both phones. B sees A’s earlier feed without B’s distinct local entry. Choose **Keep hidden** at the widget privacy prompt on each phone. Confirm details stay hidden and reminders remain independent. Record the delay before A learns of acceptance. A successful local exchange cannot confirm delivery to B.
+6. After F, repeat with **Merge copies**. Confirm B’s eligible completed entries appear once and the owner retains copies after B leaves. Also try joining with a local feed running. The app must preserve it and require B to finish before switching histories.
+
+#### Invitation regression trials on signed phones
+
+Use only controlled accounts and fictional histories. Record outcomes without links or contacts. Run the failure trials first. Cancel any pending test invitation on A before starting another creation trial. An unsent link can still be pending.
+
+| Trial | Expected result | Observed |
+| --- | --- | --- |
+| Malformed contact, A’s own account or an unregistered test address, then **Sync now** | Inline reason and next step persist after sync. **Technical details** contains only the stage, fixed reason and any numeric CloudKit error code. | |
+| Interrupt connectivity during creation, then reconnect | A failure remains visible or the saved invitation is recovered. **Check invitation** before retrying. No duplicate invitation appears. | |
+| Confirm while a normal sync is in progress | The request waits and runs once. Either the sheet opens or the invitation section explains the failure. | |
+| Close the sheet without sending, sync and relaunch A online | **Invitation pending** returns. **Send invitation** reopens the sheet. **Copy invitation link** lets A paste the same link privately. | |
+| A sends the first link, then uses **Cancel invitation** and confirms before B accepts | After cancellation, B cannot use that link to join. A keeps all records and can invite again. | |
+| New invitation by phone, then open from Messages and Mail | Cold and warm launches both require review. No shared records appear before acceptance. Verify the same flow while suspended. | |
 
 ### B · One parent completes a feed
 
@@ -40,11 +54,12 @@ Return A to **Feed start**. Check the next reminder after editing or deleting th
 
 1. A starts **Left** at 08:00. Observe presentation and the cancellation of any prior reminder. Wait for the active session to reach B. Confirm the side and elapsed duration agree.
 2. B taps **Stop** at 08:25. Check both phones show exactly one new 25-minute left-side feed. At 10:00 the time since start should be two hours. A's three-hour start-based reminder should be due at 11:00. Check the result survives relaunch and another sync.
-3. Repeat with a switch. A starts, B switches when the timer arrives, then A stops after receiving the switch. Confirm the first start survives both device changes, the per-side totals add to the duration, and both copies agree. Reverse the roles on a second trial.
+3. On B edit the completed feed’s time. Confirm the change reaches A. Close and reopen both apps, sync and verify the same shared history and corrected time on both phones.
+4. Repeat with a switch. A starts, B switches when the timer arrives, then A stops after receiving the switch. Confirm the first start survives both device changes, the per-side totals add to the duration, and both copies agree. Reverse the roles on a second trial.
 
 ### D · Offline recovery
 
-Record both counts. Disconnect A from cellular data and Wi-Fi. B starts and stops a feed. Confirm B saves immediately. Verify A can still open its existing log and a manual refresh gives a connection status. Reconnect A and observe automatic recovery before bringing it to the foreground or tapping **Sync Now**. Both histories must converge with one additional record and all earlier entries intact.
+Record both counts. Disconnect A from cellular data and Wi-Fi. B starts and stops a feed. Confirm B saves immediately. Verify A can still open its existing log and a manual refresh gives a connection status. Reconnect A and observe automatic recovery before bringing it to the foreground or tapping **Sync now**. Both histories must converge with one additional record and all earlier entries intact.
 
 Repeat with the writer offline. Close and reopen the app before reconnecting. Confirm the saved edit and **Changes pending** persist until acknowledgement. Retry exchange twice to check for duplicate rows and reappearing deletions. Try offline overlapping sessions separately and review the preserved choices.
 
@@ -57,9 +72,9 @@ Repeat with the writer offline. Close and reopen the app before reconnecting. Co
 
 ### F · Access ends
 
-On A choose **Settings → Partner Sharing → Manage Sharing → Remove Partner** and confirm with **Stop Sharing**. Observe B online, then repeat with B offline during revocation. Record the delay until B detects lost access. An offline phone can still display cached information. After detection, B must return to its previous local history. Verify the distinct earlier B entry is present, shared data is hidden on refreshed displays, and stale controls cannot alter the restored history.
+On A choose **Settings → Share feeding history → Manage sharing → Remove partner** and confirm with **Stop Sharing**. Observe B online, then repeat with B offline during revocation. Record the delay until B detects lost access. An offline phone can still display cached information. After detection, B must return to its previous local history. Verify the distinct earlier B entry is present, shared data is hidden on refreshed displays, and stale controls cannot alter the restored history.
 
-Confirm A keeps the shared history. Add a new entry on A and confirm it stays inaccessible to B, including through the old link. Both local trackers must still function offline. After another connection, repeat with **Manage Sharing → Leave Sharing** on B. Separately, pause **iCloud sync** and verify membership is retained while changes queue. Pausing alone does not revoke access.
+Confirm A keeps the shared history. Add a new entry on A and confirm it stays inaccessible to B, including through the old link. Both local trackers must still function offline. After another connection, repeat with **Manage sharing → Leave sharing** on B. Separately, pause **iCloud sync** and verify membership is retained while changes queue. Pausing alone does not revoke access.
 
 ### Physical test log
 
@@ -71,8 +86,10 @@ Use one real-time reference and the same units on both phones. Keep reports free
 
 Copy a row for each action and trial. Record first visible changes in wall-clock time, with seconds or finer precision. For D also record when connectivity returns. Measure app and Lock Screen delivery in separate trials if needed.
 
-| Test / trial / action | Direction and receiver state | Tap | Local change | Remote app | Remote widget | Remote activity | Local reminder | Unlock, reconnect, open or Sync Now time | Outcome |
+| Test / trial / action | Direction and receiver state | Tap | Local change | Remote app | Remote widget | Remote activity | Local reminder | Unlock, reconnect, open or Sync now time | Outcome |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A · Confirm invitation | A | | | | | | | | |
+| A · Open link | A → B | | | | | | | | |
 | A · Accept | B → A | | | | | | | | |
 | B · Stop | B → A | | | | | | | | |
 | C · Start | A → B | | | | | | | | |
@@ -83,11 +100,11 @@ Copy a row for each action and trial. Record first visible changes in wall-clock
 | E · Widget switch | B → A | | | | | | | | |
 | F · Remove | A → B | | | | | | | | |
 
-Compute delivery delay for each surface from the source’s local change. For offline runs also report time from reconnection. Separate automatic updates, foreground activation, unlock, manual **Sync Now**, timeouts and failures. An intervention ends the unassisted observation window. Verify convergence after any recovery. For a performance report repeat each condition at least five times and give the observed count, median, maximum and timeout count per path. Start with both apps in the foreground. Repeat with the receiver locked, suspended, force-quit and relaunched, and in Low Power Mode. Include Wi-Fi and mobile data. iOS may defer background delivery. A successful manual refresh gives no evidence of push latency.
+Compute delivery delay for each surface from the source’s local change. For offline runs also report time from reconnection. Separate automatic updates, foreground activation, unlock, manual **Sync now**, timeouts and failures. An intervention ends the unassisted observation window. Verify convergence after any recovery. For a performance report repeat each condition at least five times and give the observed count, median, maximum and timeout count per path. Start with both apps in the foreground. Repeat with the receiver locked, suspended, force-quit and relaunched, and in Low Power Mode. Include Wi-Fi and mobile data. iOS may defer background delivery. A successful manual refresh gives no evidence of push latency.
 
 ## Additional physical regressions
 
-- **Invitation lifecycle.** Repeat A with B running, suspended and fully closed. Check **Resend Invitation**, **Cancel Invitation**, a previously accepted link, revoked or expired access, an old sample invitation, the wrong account and unavailable iCloud. No invalid link should connect a history. Try **Join Partner → Reconnect to an accepted share** on a replacement phone with the original account. Use controlled accounts for identity changes. Never sign someone out of a personal phone solely for this check.
+- **Invitation lifecycle.** Check a previously accepted link, revoked or expired access, an old sample invitation, the wrong account and unavailable iCloud. No invalid link should connect a history. Try **Join Partner → Reconnect to an accepted share** on a replacement phone with the original account. Use controlled accounts for identity changes. Never sign someone out of a personal phone solely for this check.
 - **Offline conflicts.** Race starts, switches, stops and a switch against a stop. Expect one authoritative timer or completion. A stop wins against a racing switch. Check **Review possible duplicate feeds** for preserved alternatives or overlaps. Try **Keep both** or **Save as a separate feed** when offered. Pending changes surviving revocation must stay isolated until an authorised rejoin under the same account and zone.
 - **Edits and deletes.** Tap a completed feed and correct its side or time on A. Verify it changes on B. Delete a different fictional entry from B, then use **Undo** while available. Confirm both histories converge. A stale command cannot revive a deletion. Try **Discard feed** separately. Verify neither a completed row nor an old running timer reappears.
 - **Standalone operation.** Complete the [upgrade test](Upgrade.md) and [surface checklist](Surfaces.md). Without enabling iCloud, run offline, relaunch during a feed, add a missed feed, edit, delete, undo and exercise stale controls. Check light and dark appearance, VoiceOver, large text, Reduce Motion and one-handed reach. Include iOS 17, iOS 18 or later and a Dynamic Island model.
@@ -132,8 +149,8 @@ This retains the original regression numbering. The checks now cover consent-bas
 | 12 | Running timer | MigrationTests checks exact original starts, revisions and completion. FeedingFlowTests relaunches | Upgrade and first unlock with an active timer |
 | 13 | Sample isolation | SampleTests and MigrationTests check store and record boundaries. DistributionTests rejects the old sample-only archive and IPA | No earlier sample records or share invitations accepted |
 | 14 | Upload eligibility | CloudBoundaryTests and HistoryTests check the production store, account, zone, binding and eligibility | Confirm consent and private Production zone in A |
-| 15 | Invitation creation | InvitationPolicyTests constructs a private zone-wide share with public access disabled | Real participant lookup, save and delivery in A |
-| 16 | Acceptance | InvitationPolicyTests checks metadata, status, permissions and link policy. HistoryTests checks joining | Apple acceptance and actual membership in A |
+| 15 | Invitation creation | InvitationPolicyTests checks private access. OwnerInvitationTests covers saved results, delayed links, recovery, resending, invalid recipients and duplicate prevention. InvitationFailureTests checks safe errors | Real participant lookup, save and delivery in A |
+| 16 | Acceptance | InvitationPolicyTests checks one acceptance, permissions, failed joins and delayed zone availability. HistoryTests checks joining | Apple acceptance and actual membership in A |
 | 17 | Cold launch | InvitationPolicyTests exercises cold-launch inbox routing to review | Open link with app completely closed |
 | 18 | Running app | InvitationPolicyTests exercises scene, application and pasted-link inbox paths | Running and suspended OS callbacks |
 | 19 | Revocation | InvitationPolicyTests rejects removed status. HistoryTests checks isolation and authorised rejoin | F including delayed detection |
