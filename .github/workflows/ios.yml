@@ -23,10 +23,30 @@ jobs:
           persist-credentials: false
       - run: xcodebuild -version
       - run: swift test --package-path ios
-      - name: Build app and extension for iPhone without signing
+      - name: Build production CloudKit app and widget for iPhone without signing
         run: |
           xcodebuild -quiet -project ios/MilkTap.xcodeproj -scheme MilkTap \
-            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+            -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
+            -derivedDataPath "$RUNNER_TEMP/MilkTapRelease" build
+          host="$RUNNER_TEMP/MilkTapRelease/Build/Products/Release-iphoneos/MilkTap.app"
+          test "$(plutil -extract MilkTapCloudMode raw "$host/Info.plist")" = productionSamples
+          test "$(plutil -extract MilkTapCloudContainer raw "$host/Info.plist")" = iCloud.com.spectatore.MilkTap
+          test "$(plutil -extract CKSharingSupported raw "$host/Info.plist")" = true
+          test -d "$host/PlugIns/MilkTapWidget.appex"
+          xcodebuild -project ios/MilkTap.xcodeproj -target MilkTap -target MilkTapWidget \
+            -configuration Release -sdk iphoneos -showBuildSettings -json > "$RUNNER_TEMP/targets.json"
+          python3 - "$RUNNER_TEMP/targets.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as settings:
+              targets = {target["target"]: target["buildSettings"] for target in json.load(settings)}
+          for name in ("MilkTap", "MilkTapWidget"):
+              values = targets[name]
+              flags = values["SWIFT_ACTIVE_COMPILATION_CONDITIONS"].split()
+              assert "MILKTAP_PRODUCTION_CLOUD" in flags and "DEBUG" not in flags and "MILKTAP_CLOUD_LAB" not in flags
+              assert values["MILK_TAP_CLOUD_CONTAINER"] == "iCloud.com.spectatore.MilkTap"
+              if name == "MilkTap":
+                  assert "MILKTAP_APP" in flags
+          PY
       - name: Compile fictional CloudKit configuration without signing or launching
         run: |
           xcodebuild -quiet -project ios/MilkTap.xcodeproj -scheme MilkTap \
