@@ -30,6 +30,6 @@
 	<key>MilkTapCloudContainer</key>
 	<string>$(MILK_TAP_CLOUD_CONTAINER)</string>
 	<key>MilkTapCloudMode</key>
-	<string>productionSamples</string>
+	<string>productionPersonal</string>
 </dict>
 </plist>

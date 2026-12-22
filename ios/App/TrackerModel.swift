@@ -19,13 +19,13 @@ final class TrackerModel: ObservableObject {
     @Published private(set) var samples: TrackerModel?
 
     var sharingModel: TrackerModel? {
-        if store.samples || SharedTracker.isCloudLab { return self }
-        return samples
+        cloud.configured ? self : nil
     }
 
     static func sharingTarget() throws -> TrackerModel {
-        if SharedTracker.isCloudLab { return try shared(SharedTracker.open()) }
-        return try shared(SharedTracker.openSamples())
+        let target = try shared(SharedTracker.open())
+        guard target.cloud.configured else { throw CloudFailure.ineligible }
+        return target
     }
 
 
@@ -47,7 +47,7 @@ final class TrackerModel: ObservableObject {
     private func attachSamples() {
         guard !store.samples, SharedTracker.samplesAvailable, samples == nil else { return }
         // Failure in the exercise must never block access to personal data.
-        samples = try? Self.sharingTarget()
+        samples = try? Self.shared(SharedTracker.openSamples())
     }
 
     static func sampleIntentDidCommit(_ store: TrackerStore) async {
@@ -84,6 +84,9 @@ final class TrackerModel: ObservableObject {
         if !store.samples {
             attachSamples()
             samples?.activate()
+            #if MILKTAP_PRODUCTION_CLOUD
+            Task { await SampleActivities.endRetiredActivities() }
+            #endif
             Task { await refreshPermissions() }
         }
     }

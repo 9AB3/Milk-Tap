@@ -42,6 +42,17 @@ struct DemoScreen: View {
     var body: some View {
         switch scene {
         case "settings": NavigationStack { SettingsView(model: model) }
+        case "partner":
+            NavigationStack {
+                Form {
+                    PartnerSection(model: model)
+                    Section("iCloud and data") { CloudDataRows(model: model) }
+                }
+                .scrollContentBackground(.hidden)
+                .background(Color.milkBackground)
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+            }
         case "samples":
             if let samples = model.samples {
                 NavigationStack { SampleSharingView(model: samples, cloud: samples.cloud) }

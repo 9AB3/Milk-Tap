@@ -27,10 +27,10 @@ final class InvitationPolicyTests: XCTestCase {
         }
     }
 
-    func testSampleInvitationCreationHasNoPublicAccessAndRejectsTheLabZone() throws {
-        let scope = CloudConfiguration.productionSamples
+    func testPersonalInvitationIsPrivateAndRejectsTheLabAndSampleZones() throws {
+        let scope = CloudConfiguration.productionPersonal
         let zone = CKRecordZone.ID(zoneName: scope.zoneName, ownerName: CKCurrentUserDefaultName)
-        let share = CloudKitZone.makeInvitation(zone: zone, samples: true)
+        let share = CloudKitZone.makeInvitation(zone: zone, lab: false)
         XCTAssertEqual(share.publicPermission, .none)
         XCTAssertEqual(share.recordID.recordName, CKRecordNameZoneWideShare)
         let policy = InvitationPolicy(containerID: CloudConfiguration.containerID, shareID: share.recordID,
@@ -40,11 +40,35 @@ final class InvitationPolicyTests: XCTestCase {
                                          expectedZone: scope.zoneName), "fictionalOwner")
         XCTAssertThrowsError(try policy.verify(expectedContainer: CloudConfiguration.containerID,
                                                 expectedZone: CloudConfiguration.labZone))
+        XCTAssertThrowsError(try policy.verify(expectedContainer: CloudConfiguration.containerID,
+                                                expectedZone: SampleClock.zoneName))
+    }
+
+    @MainActor
+    func testPersonalInvitationOnlyCallsAcceptanceOnceForPendingPrivateReadWritePermission() async throws {
+        let config = CloudConfiguration.productionPersonal
+        let zone = CKRecordZone.ID(zoneName: config.zoneName, ownerName: "owner")
+        let share = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zone)
+        var accepts = 0
+        for status in [CKShare.ParticipantAcceptanceStatus.pending, .accepted, .removed] {
+            let link = InvitationPolicy(containerID: CloudConfiguration.containerID, shareID: share,
+                                        publicPermission: .none, role: .privateUser, permission: .readWrite,
+                                        status: status, owner: "owner")
+            do {
+                let owner = try await link.acceptIfNeeded(expectedContainer: CloudConfiguration.containerID,
+                                                          expectedZone: config.zoneName) { accepts += 1 }
+                XCTAssertNotEqual(status, .removed)
+                XCTAssertEqual(owner, "owner")
+            } catch CloudFailure.invalidInvitation {
+                XCTAssertEqual(status, .removed)
+            }
+            XCTAssertEqual(accepts, 1)
+        }
     }
 
     @MainActor
     func testColdLaunchWarmSceneApplicationAndPastedInvitationWaitForReview() async {
-        let inbox = CloudInbox<String>(configuration: .productionSamples)
+        let inbox = CloudInbox<String>(configuration: .productionPersonal)
         let offline = CloudInbox<String>(configuration: .offline)
         for route in [InvitationSource.coldLaunch, .runningScene, .application, .pastedLink] {
             inbox.receive("invitation", via: route)

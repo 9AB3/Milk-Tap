@@ -111,7 +111,7 @@ struct ArchiveTransfer: View {
                 }
                 Text(SharedTracker.isCloudLab
                      ? "The file includes completed shared test feeds. Get your partner’s permission first."
-                     : "This file contains times and sides from completed personal feeds. It excludes partner samples and active timers.")
+                     : "This file contains sensitive times and sides from all completed feeds in the current history. Get your partner’s permission before exporting shared feeds.")
                 Text("Choose On My iPhone or secure local storage. Keep health information out of iCloud Drive.")
             }
         }
@@ -149,7 +149,9 @@ struct ArchiveTransfer: View {
                 .font(.footnote)
                 .foregroundStyle(Color.milkSecondary)
             if review.binding != nil || SharedTracker.isCloudLab {
-                Text("Imported records can sync to iCloud and become visible to a connected partner. Only import fictional test data with permission.")
+                Text(SharedTracker.isCloudLab
+                     ? "Imported feeds can sync with a connected partner. Only import fictional test data here."
+                     : "These feeds can sync to iCloud. Anyone connected to this history can see, edit, export and delete them, even after you leave. Only add feeds you have permission to share.")
                     .foregroundStyle(Color.milkRose)
             }
             Button(review.binding == nil ? "Import new feeds" : "Import and allow sharing") {

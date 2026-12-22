@@ -5,16 +5,20 @@ struct PartnerSection: View {
 
     var body: some View {
         Section("Partner Sharing") {
-            if let target = model.sharingModel {
-                SharingRows(model: target, cloud: target.cloud)
+            if model.cloud.configured || SharedTracker.previewSharing {
+                SharingRows(model: model, cloud: model.cloud)
             } else {
-                Label(SharedTracker.samplesAvailable
-                      ? "Sample history is unavailable. Reopen Milk Tap to retry. Personal feeds stay on this iPhone."
-                      : "This build keeps feeds on this iPhone. Partner sharing is unavailable.",
-                      systemImage: "person.2")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.milkSecondary)
+                Label("Feeds stay on this iPhone. Sharing is unavailable in this build.", systemImage: "person.2")
+                    .font(.subheadline).foregroundStyle(Color.milkSecondary)
             }
+            #if DEBUG && targetEnvironment(simulator)
+            if let samples = model.samples {
+                NavigationLink("Open sample tracker") {
+                    SampleSharingView(model: samples, cloud: samples.cloud)
+                }
+                .accessibilityIdentifier("sharing.openSamples")
+            }
+            #endif
         }
         .listRowBackground(Color.milkSurface)
     }
@@ -24,7 +28,7 @@ struct CloudDataRows: View {
     @ObservedObject var model: TrackerModel
 
     var body: some View {
-        if SharedTracker.isCloudLab {
+        if model.cloud.configured || SharedTracker.previewSharing {
             SyncRows(model: model, cloud: model.cloud)
         } else {
             LabeledContent("Personal history", value: "On this iPhone")

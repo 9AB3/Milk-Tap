@@ -22,6 +22,19 @@ struct InvitationPolicy {
         return owner
     }
 
+    /// Use only metadata returned by Apple. Accepted invitations are safe to
+    /// reopen without replaying the acceptance request.
+    @MainActor
+    func acceptIfNeeded(expectedContainer: String?, expectedZone: String,
+                        using accept: () async throws -> Void) async throws -> String {
+        let identity = try verify(expectedContainer: expectedContainer, expectedZone: expectedZone)
+        if status == .pending {
+            try Task.checkCancellation()
+            try await accept()
+        }
+        return identity
+    }
+
     static func privateURL(_ value: String) -> URL? {
         guard let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
               url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
@@ -67,9 +80,9 @@ extension CloudKitZone {
                            url: binding.shared ? nil : share?.url)
     }
 
-    static func makeInvitation(zone: CKRecordZone.ID, samples: Bool) -> CKShare {
+    static func makeInvitation(zone: CKRecordZone.ID, lab: Bool) -> CKShare {
         let share = CKShare(recordZoneID: zone)
-        share[CKShare.SystemFieldKey.title] = (samples ? "Milk Tap · Generated samples" : "Milk Tap · Development") as NSString
+        share[CKShare.SystemFieldKey.title] = (lab ? "Milk Tap · Development" : "Milk Tap") as NSString
         share.publicPermission = .none
         return share
     }
@@ -87,15 +100,14 @@ extension CloudKitZone {
         guard person.userIdentity.userRecordID?.recordName != binding.accountID else {
             throw CloudFailure.invalidInvitation
         }
-        let share = try await readShare() ?? Self.makeInvitation(zone: zone, samples: store.samples)
+        let share = try await readShare() ?? Self.makeInvitation(zone: zone, lab: configuration == .developmentLab)
         guard share.participants.allSatisfy({ $0.role == .owner || $0.acceptanceStatus == .removed })
         else { throw CloudFailure.alreadySharing }
         share.publicPermission = .none
         person.permission = .readWrite
         share.addParticipant(person)
         try await verifyAccount()
-        let state = try store.read()
-        guard state.binding == binding, state.syncEnabled else { throw CloudFailure.interrupted }
+        try configuration.requireConsent(store, binding: binding)
         let saved = try await db.modifyRecords(saving: [share], deleting: [],
                                                savePolicy: .ifServerRecordUnchanged, atomically: true)
         guard let result = saved.saveResults[shareID] else { throw CloudFailure.invalidInvitation }
@@ -113,14 +125,18 @@ extension CloudKitZone {
         _ = try await db.deleteRecord(withID: shareID)
     }
 
-    static func validate(_ metadata: CKShare.Metadata, container: CKContainer) throws -> String {
+    static func policy(for metadata: CKShare.Metadata) -> InvitationPolicy {
         let id = metadata.share.recordID
-        let policy = InvitationPolicy(containerID: metadata.containerIdentifier, shareID: id,
+        return InvitationPolicy(containerID: metadata.containerIdentifier, shareID: id,
                                       publicPermission: metadata.share.publicPermission,
                                       role: metadata.participantRole, permission: metadata.participantPermission,
                                       status: metadata.participantStatus,
                                       owner: metadata.ownerIdentity.userRecordID?.recordName ?? id.zoneID.ownerName)
-        return try policy.verify(expectedContainer: container.containerIdentifier, expectedZone: CloudConfiguration.current.zoneName)
+    }
+
+    static func validate(_ metadata: CKShare.Metadata, container: CKContainer) throws -> String {
+        try policy(for: metadata).verify(expectedContainer: container.containerIdentifier,
+                                         expectedZone: CloudConfiguration.current.zoneName)
     }
 
     static func acceptedZone(in container: CKContainer, owner: String?) async throws -> CKRecordZone.ID {

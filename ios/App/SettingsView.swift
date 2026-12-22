@@ -28,6 +28,7 @@ struct SettingsView: View {
         .background(Color.milkBackground)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
+        .modifier(ExistingShareReview(cloud: model.cloud))
         .task { await model.refreshPermissions() }
     }
 
@@ -109,8 +110,8 @@ struct SettingsView: View {
         } header: {
             Text("Lock Screen")
         } footer: {
-            if model.state.binding?.shared == true {
-                Text("Show last feed also allows shared timers and sides to appear on this Lock Screen. Anyone nearby may see them.")
+            if model.state.requiresActivePrivacy {
+                Text("Show last feed allows shared timers, sides, durations and controls on your widgets and Lock Screen. Anyone nearby may see them. Keep it off to hide details on this phone.")
             } else {
                 Text("Anyone nearby may see the last side and time since the feed started. During a feed, the widget shows the current side and timer.")
             }
@@ -139,7 +140,7 @@ struct SettingsView: View {
         } footer: {
             Text(SharedTracker.isCloudLab
                  ? "An export includes completed fictional feeds. Only import fictional data here."
-                 : "An export is a separate encrypted copy of completed feeds. It excludes the partner sharing exercise.")
+                 : "Exports are separate encrypted copies of completed feeds. Imported feeds can sync when you enable iCloud.")
         }
         .listRowBackground(Color.milkSurface)
     }
@@ -213,11 +214,10 @@ struct PrivacyNotice: View {
                     section("Fictional data only", "This development build uses a separate history to test optional iCloud sync and partner invitations. Only use fictional feeds. Never import real history here.")
                     section("Partner access", "With your permission, your partner can see and change feeds and active timers. Deletions sync too. Removing a partner stops future access once detected. Copies they already exported remain outside Milk Tap.")
                 } else {
-                    section("Personal history", "Your personal timers, completed feeds and imports stay on this iPhone. They can’t be shared through iCloud.")
-                    if SharedTracker.samplesAvailable {
-                        section("Partner sharing test", "With your permission, Apple stores generated examples and test actions in a separate private iCloud history. A test step records when it began so both phones can display a timer. Your partner can see, edit and delete samples. Both phones keep separate display and reminder settings.")
-                        section("Private invitations", "Apple looks up the intended Apple Account. Milk Tap doesn’t save the address. Removing a partner or leaving hides shared examples on their phone when the change is detected. The owner keeps the sample history.")
-                    }
+                    section("Optional iCloud sync", "Feeds stay on this iPhone unless you enable sync or join a partner. Sync stores your feeding times, breast sides, durations, active timer, changes and deletion markers in a private iCloud history. Pausing leaves any existing copies there.")
+                    section("Partner access", "Apple looks up your partner’s Apple Account to restrict the invitation. Both of you can read, edit, export and delete previous and future shared feeds. Each iPhone keeps its own notification and display preferences.")
+                    section("Joining and leaving", "Keep your original log separate or add copies of completed feeds. When sharing ends the owner keeps the shared history. Your original history returns when your phone learns you’ve left. Unsent changes are set aside for an authorised rejoin.")
+                    section("End access", "Use Manage Sharing to remove your partner or leave. Offline phones can show an older copy until they reconnect. Files, messages and screenshots already shared can’t be recalled.")
                 }
                 section("Manage your history", "Tap a feed in History to edit or delete it. Undo is available briefly. Import adds new records without replacing existing entries. Delete unwanted exports separately in Files.")
                 section("Protect exports", "Keep your passphrase safe. Milk Tap can’t recover it. Choose secure local storage and keep health information out of iCloud Drive.")

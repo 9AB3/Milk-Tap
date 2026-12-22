@@ -125,14 +125,14 @@ private struct Dashboard: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
-        .alert("Show feed details on this Lock Screen?", isPresented: Binding(
+        .alert("Show feed details on this iPhone’s widgets?", isPresented: Binding(
             get: { model.state.needsPrivacyChoice && model.errorMessage == nil && phase == .active },
             set: { _ in }
         )) {
             Button("Keep hidden", role: .cancel) { model.choosePrivacy(false) }
             Button("Show details") { model.choosePrivacy(true) }
         } message: {
-            Text("Anyone nearby may see the last side and time since the feed started. For shared feeds this also allows active timer details. You can change this in Settings.")
+            Text("Anyone nearby may see sides, durations and time since the feed started, including on your Lock Screen. For shared feeds this also allows active timers and controls. Change this in Settings.")
         }
         .modifier(InvitationPresenter(model: model))
     }

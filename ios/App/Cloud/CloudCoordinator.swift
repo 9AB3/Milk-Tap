@@ -19,8 +19,8 @@ final class CloudCoordinator: ObservableObject {
         let config = CloudConfiguration.current
         self.configuration = config.permits(store) ? config : .offline
         guard configured else {
-            if store.samples || SharedTracker.isCloudLab {
-                issue = "iCloud is unavailable in this build. You can still try a sample on this iPhone."
+            if SharedTracker.isCloudLab {
+                issue = "iCloud is unavailable in this build. You can still record locally."
             }
             return
         }
@@ -29,8 +29,8 @@ final class CloudCoordinator: ObservableObject {
             .sink { [weak self] _ in self?.accountChanged() }
     }
 
-    // No container is allocated on the personal path or before a cloud
-    // operation (explicit invitation lookup, consent or existing binding).
+    // Do not create a container before consent, explicit invitation lookup
+    // or an existing connection. Offline users never need an account.
     private lazy var container: CKContainer? = configured
         ? CKContainer(identifier: CloudConfiguration.containerID) : nil
 
@@ -64,7 +64,7 @@ final class CloudCoordinator: ObservableObject {
         retry?.cancel()
         busy = true
         issue = nil
-        backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Sync fictional feeds") { [weak self] in
+        backgroundID = UIApplication.shared.beginBackgroundTask(withName: "Refresh Milk Tap") { [weak self] in
             self?.flight?.cancel()
             self?.endBackgroundTask()
         }
@@ -193,7 +193,7 @@ final class CloudCoordinator: ObservableObject {
             try await zone.verifyAccount()
             // A replacement phone might already have an unrelated local log.
             // Obtain explicit consent before uploading it into an existing share.
-            if let other, snapshot.binding == nil, snapshot.active != nil || !snapshot.feeds.isEmpty,
+            if let other, !binding.shared,
                approved?.account != id || approved?.shareTag != other.shareTag {
                 self.existingShare = ExistingShare(account: id, shareTag: other.shareTag,
                                                    name: other.name, snapshot: snapshot)
@@ -257,9 +257,15 @@ final class CloudCoordinator: ObservableObject {
             if snapshot.binding != nil {
                 guard try await self.channel().partner() == nil else { throw CloudFailure.alreadySharing }
             }
-            if let invitation, invitation.participantStatus == .pending {
-                try Task.checkCancellation()
-                _ = try await container.accept(invitation)
+            if let invitation {
+                _ = try await CloudKitZone.policy(for: invitation).acceptIfNeeded(
+                    expectedContainer: container.containerIdentifier, expectedZone: self.configuration.zoneName
+                ) {
+                    guard try await CloudKitZone.account(container) == account else {
+                        throw CloudFailure.wrongAccount
+                    }
+                    _ = try await container.accept(invitation)
+                }
             }
             let zone = try await CloudKitZone.acceptedZone(in: container, owner: owner)
             let binding = SyncBinding(accountID: account, zoneName: zone.zoneName, ownerName: zone.ownerName, shared: true)
@@ -271,13 +277,13 @@ final class CloudCoordinator: ObservableObject {
                 guard current.contentRevision == snapshot.contentRevision, current.binding == snapshot.binding
                 else { throw TrackerError.historyChanged }
                 current.disconnect()
-                // Production joins always set the prior *sample* history aside.
-                // Importing local records is only a development lab option.
-                try current.connect(binding, includeLocal: !self.store.samples && includeLocal)
+                // Preserve the original log even when a partner explicitly
+                // requested a copy of completed feeds in the shared history.
+                try current.connect(binding, includeLocal: includeLocal)
             }
             self.onChange?()
-            try await self.synchronize()
             joined()
+            try await self.synchronize()
         }
     }
 
@@ -291,7 +297,7 @@ final class CloudCoordinator: ObservableObject {
             if zone.binding.shared {
                 self.disconnect("You left sharing. This iPhone’s own history is available again.")
             } else {
-                self.issue = "Sharing removed. Your test history is still available."
+                self.issue = "Sharing stopped. Your history is still available to you."
             }
         }
     }
@@ -312,7 +318,7 @@ final class CloudCoordinator: ObservableObject {
             }
         }
         switch error {
-        case CloudFailure.ineligible: return "Sharing is limited to generated samples. Your personal history stays on this iPhone."
+        case CloudFailure.ineligible: return "This history can’t sync with that account or invitation. Check your iCloud settings."
         case CloudFailure.removed: return "Sharing has ended. This iPhone’s own history is available again."
         case CloudFailure.signedOut, CloudFailure.wrongAccount:
             return "iCloud disconnected. Use the original Apple Account to reconnect."
@@ -321,7 +327,7 @@ final class CloudCoordinator: ObservableObject {
         case CloudFailure.alreadySharing: return "Finish your existing sharing arrangement first."
         case CloudFailure.invalidInvitation:
             return "No matching private invitation. Check the Apple Account or ask your partner for a new link."
-        case CloudFailure.invalidRecord: return "An iCloud record couldn’t be validated. Your history is safe here."
+        case CloudFailure.invalidRecord: return "Sync failed. A record couldn’t be verified. Your changes are saved here. Try Sync Now."
         default: return "iCloud unavailable. Your changes are saved here. Try again later."
         }
     }

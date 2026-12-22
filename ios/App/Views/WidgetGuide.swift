@@ -32,6 +32,8 @@ struct WidgetGuide: View {
                     panel("2h ago", buttons: ["Right"])
                 }
                 Text("Add Left Panel and Right Panel side by side. During a feed they become Switch and Stop.")
+                guideHeading("Home Screen")
+                Text("Touch and hold the Home Screen, choose Edit or + and add Milk Tap. Choose small, medium or large to see the last duration and track a feed.")
                 guideHeading("Live Activity")
                 VStack(spacing: 10) {
                     Label("Milk Tap · Right", systemImage: "drop.fill").font(.headline)
@@ -64,9 +66,7 @@ struct WidgetGuide: View {
     }
 
     private var partnerNote: some View {
-        Label(SharedTracker.samplesAvailable
-              ? "To test a handover, connect in Partner Sharing, allow sample details and add the separate Sample widget on each phone. Your ordinary widgets always use personal history."
-              : "These widgets use your local history and this iPhone’s privacy settings.",
+        Label("After joining a partner, turn on Show last feed on each iPhone to allow shared widgets. Updates can take time. Open Milk Tap and use Sync Now if needed.",
               systemImage: "person.2")
             .font(.footnote)
             .foregroundStyle(Color.milkSecondary)

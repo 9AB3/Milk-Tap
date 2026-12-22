@@ -22,6 +22,70 @@ final class ZoneExchangeTests: XCTestCase {
         return ZoneExchange(store: store, binding: binding, transport: zone)
     }
 
+    func testPersonalCloudOwnerStartsPartnerFinishesAndBothEditOneHistory() async throws {
+        let config = CloudConfiguration.productionPersonal
+        let server = SimulatedZone(name: config.zoneName)
+        func device(_ name: String, participant: Bool, local: Feed? = nil) throws -> ZoneExchange {
+            let binding = SyncBinding(accountID: name, zoneName: config.zoneName,
+                                      ownerName: "owner", shared: participant)
+            let store = TrackerStore(fileURL: directory.appendingPathComponent(name)
+                .appendingPathComponent("tracker.json"))
+            try store.update {
+                if let local { try $0.apply(.save(local)) }
+                try $0.connect(binding, includeLocal: true)
+                $0.choosePrivacy(true)
+            }
+            try config.requireConsent(store, binding: binding)
+            return ZoneExchange(store: store, binding: binding, transport: server)
+        }
+
+        // Fixed fictional boundaries enter the exact personal tracker path.
+        let morning = Date(timeIntervalSince1970: 1_735_718_400) // 08:00 UTC
+        let prior = Feed(segments: [Segment(side: .right, start: morning.addingTimeInterval(-7200),
+                                            end: morning.addingTimeInterval(-6600))])
+        let a = try device("owner", participant: false)
+        let b = try device("guest", participant: true, local: prior)
+        try a.store.update { try $0.apply(.start(.left), now: morning) }
+        try await a.exchange {}
+        try await b.exchange {}
+        let active = try XCTUnwrap(b.store.read().active)
+        XCTAssertEqual(active.start, morning)
+        XCTAssertEqual(active.side, .left)
+        try b.store.update { try $0.apply(.stop(active.revision), now: morning.addingTimeInterval(1500)) }
+        try await b.exchange {}
+        try await a.exchange {}
+        for phone in [a, b] {
+            let state = try phone.store.read()
+            XCTAssertEqual(state.feeds.count, 2)
+            XCTAssertFalse(state.awaitingHistoryMerge)
+            XCTAssertEqual(state.feeds.last, prior)
+            let saved = try XCTUnwrap(state.feeds.first)
+            XCTAssertEqual(saved.id, active.id)
+            XCTAssertEqual(saved.duration, 1500)
+            XCTAssertEqual(saved.elapsed(sinceStartAt: morning.addingTimeInterval(7200)), 7200)
+            XCTAssertTrue(state.pendingChanges.isEmpty)
+        }
+        let edit = Feed(id: active.id, segments: [
+            .init(side: .left, start: morning, end: morning.addingTimeInterval(600)),
+            .init(side: .right, start: morning.addingTimeInterval(600), end: morning.addingTimeInterval(1500))
+        ])
+        try a.store.update { try $0.apply(.save(edit)) }
+        try await a.exchange {}
+        try await b.exchange {}
+        XCTAssertEqual(try b.store.read().feeds.first, edit)
+        try b.store.update { try $0.apply(.delete(active.id)) }
+        try await b.exchange {}
+        try await a.exchange {}
+        XCTAssertEqual(try a.store.read().feeds, [prior])
+        try b.store.update { $0.disconnect() }
+        XCTAssertThrowsError(try config.requireConsent(b.store, binding: b.binding))
+        XCTAssertEqual(try b.store.read().feeds, [prior])
+        do {
+            try await b.exchange {}
+            XCTFail("Revoked phone must not restart its exchange")
+        } catch CloudFailure.interrupted {}
+    }
+
     func testGeneratedExerciseThroughRealExchangeWithSimulatedZone() async throws {
         let server = SimulatedZone(name: SampleClock.zoneName)
         func exercise(_ name: String, shared: Bool) throws -> ZoneExchange {
@@ -29,7 +93,7 @@ final class ZoneExchangeTests: XCTestCase {
                                       ownerName: server.zone.ownerName, shared: shared)
             let store = TrackerStore(fileURL: directory.appendingPathComponent(name)
                 .appendingPathComponent(SampleClock.fileName), samples: true)
-            try CloudConfiguration.productionSamples.authorize(store, binding: binding)
+            XCTAssertThrowsError(try CloudConfiguration.productionPersonal.authorize(store, binding: binding))
             try store.update { try $0.connect(binding, includeLocal: false) }
             return ZoneExchange(store: store, binding: binding, transport: server)
         }

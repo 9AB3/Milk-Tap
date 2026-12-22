@@ -32,12 +32,11 @@ final class CloudBoundaryTests: XCTestCase {
         XCTAssertFalse(config.permits(personal))
         XCTAssertFalse(config.permits(samples))
         XCTAssertFalse(CloudConfiguration.offline.permits(lab))
-        XCTAssertFalse(CloudConfiguration.productionSamples.permits(personal))
-        XCTAssertFalse(CloudConfiguration.productionSamples.permits(lab))
-        XCTAssertFalse(CloudConfiguration.productionSamples.permits(renamed))
-        XCTAssertTrue(CloudConfiguration.productionSamples.permits(samples))
-        XCTAssertEqual(CloudConfiguration.productionSamples.eligibility, .generatedOnly)
-        XCTAssertEqual(CloudConfiguration.productionSamples.transport, .production)
+        XCTAssertTrue(CloudConfiguration.productionPersonal.permits(personal))
+        XCTAssertFalse(CloudConfiguration.productionPersonal.permits(lab))
+        XCTAssertFalse(CloudConfiguration.productionPersonal.permits(renamed))
+        XCTAssertFalse(CloudConfiguration.productionPersonal.permits(samples))
+        XCTAssertEqual(CloudConfiguration.productionPersonal.transport, .production)
     }
 
     func testProductionModeRequiresMatchingCompiledProfileAndResolvedBundle() {
@@ -46,26 +45,29 @@ final class CloudBoundaryTests: XCTestCase {
             "MilkTapAppGroup": "group.com.spectatore.MilkTap",
             "CKSharingSupported": true,
             "UIBackgroundModes": ["remote-notification"],
-            "MilkTapCloudMode": "productionSamples"
+            "MilkTapCloudMode": "productionPersonal"
         ]
-        XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionSamples, info: settings), .productionSamples)
+        XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionPersonal, info: settings), .productionPersonal)
         for disabled in [CloudConfiguration.offline, .developmentLab] {
             XCTAssertEqual(CloudConfiguration.resolve(compiled: disabled, info: settings), .offline)
         }
         for key in settings.keys {
             var copy = settings
             copy.removeValue(forKey: key)
-            XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionSamples, info: copy), .offline)
+            XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionPersonal, info: copy), .offline)
         }
         for invalid in ["", "iCloud.", "iCloud.another.app", "$(MILK_TAP_CLOUD_CONTAINER)", "iCloud.$(TEAM)"] {
             var copy = settings
             copy["MilkTapCloudContainer"] = invalid
-            XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionSamples, info: copy), .offline)
+            XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionPersonal, info: copy), .offline)
         }
+        var retired = settings
+        retired["MilkTapCloudMode"] = "productionSamples"
+        XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionPersonal, info: retired), .offline)
         var lab = settings
         lab["MilkTapCloudMode"] = "developmentLab"
         XCTAssertEqual(CloudConfiguration.resolve(compiled: .developmentLab, info: lab), .developmentLab)
-        XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionSamples, info: lab), .offline)
+        XCTAssertEqual(CloudConfiguration.resolve(compiled: .productionPersonal, info: lab), .offline)
     }
 
     @MainActor
@@ -89,20 +91,46 @@ final class CloudBoundaryTests: XCTestCase {
         XCTAssertNil(cloud.backgroundIssue)
     }
 
-    func testNoProductionSessionOrDeletionCanOriginateFromPersonalHistory() throws {
-        let config = CloudConfiguration.productionSamples
-        var state = TrackerState()
-        let zone = SyncBinding(accountID: "a", zoneName: "local", ownerName: "a", shared: false)
-        try state.connect(zone, includeLocal: true)
-        try state.apply(.start(.left))
-        XCTAssertThrowsError(try config.check(state.pendingChanges))
-        let active = try XCTUnwrap(state.active)
-        try state.apply(.stop(active.revision), now: active.start.addingTimeInterval(360))
-        XCTAssertThrowsError(try config.check(state.pendingChanges))
-        try state.apply(.delete(active.id))
-        XCTAssertThrowsError(try config.check(state.pendingChanges))
-        XCTAssertThrowsError(try config.authorize(TrackerStore(
-            fileURL: directory.appendingPathComponent(SampleClock.fileName), samples: true), binding: zone))
+    func testProductionRequiresPersonalConsentRightAccountAndMatchingZoneForEachExchange() throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let config = CloudConfiguration.productionPersonal
+        let personal = TrackerStore(fileURL: directory.appendingPathComponent("tracker.json"))
+        let owner = SyncBinding(accountID: "a", zoneName: config.zoneName, ownerName: "a", shared: false)
+        let other = SyncBinding(accountID: "b", zoneName: config.zoneName, ownerName: "a", shared: true)
+        let baseline = try personal.update { try $0.apply(.start(.left)) }
+        XCTAssertThrowsError(try config.requireConsent(personal, binding: owner))
+        XCTAssertEqual(try personal.read(), baseline)
+        let enabled = try personal.update { try $0.connect(owner, includeLocal: true) }
+        XCTAssertEqual(enabled.active, baseline.active)
+        XCTAssertNoThrow(try config.requireConsent(personal, binding: owner))
+        XCTAssertNoThrow(try config.check(enabled.pendingChanges))
+        XCTAssertThrowsError(try config.requireConsent(personal, binding: other))
+        let timer = try XCTUnwrap(enabled.active)
+        let completed = try personal.update {
+            try $0.apply(.stop(timer.revision), now: timer.start.addingTimeInterval(1500))
+        }
+        XCTAssertNoThrow(try config.check(completed.pendingChanges))
+        let deleted = try personal.update { try $0.apply(.delete(timer.id)) }
+        XCTAssertNoThrow(try config.check(deleted.pendingChanges))
+        try personal.update { $0.syncEnabled = false }
+        XCTAssertThrowsError(try config.requireConsent(personal, binding: owner))
+        try personal.update { $0.disconnect() }
+        XCTAssertThrowsError(try config.requireConsent(personal, binding: owner))
+
+        for zone in [SampleClock.zoneName, CloudConfiguration.labZone, "unknown"] {
+            let invalid = SyncBinding(accountID: "a", zoneName: zone, ownerName: "a", shared: false)
+            XCTAssertThrowsError(try config.authorize(personal, binding: invalid))
+        }
+        var samples = TrackerState(samples: true)
+        try samples.connect(SyncBinding(accountID: "a", zoneName: SampleClock.zoneName,
+                                        ownerName: "a", shared: false), includeLocal: false)
+        try samples.apply(.start(.right))
+        XCTAssertThrowsError(try config.check(samples.pendingChanges))
+        let sample = try XCTUnwrap(samples.active)
+        try samples.apply(.stop(sample.revision))
+        XCTAssertThrowsError(try config.check(samples.pendingChanges))
+        try samples.apply(.delete(sample.id))
+        XCTAssertThrowsError(try config.check(samples.pendingChanges))
     }
 
     #if targetEnvironment(simulator)

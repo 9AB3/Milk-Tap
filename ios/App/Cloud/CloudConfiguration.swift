@@ -1,29 +1,20 @@
 import Foundation
 
-/// The signed environment, the eligible local dataset and consent are three
-/// independent checks. There is deliberately no personal upload policy.
+/// Entitlements select an environment. A personal store still needs an
+/// explicit account and zone binding, and the user's current sync consent.
 enum CloudConfiguration: String, Sendable {
-    case offline, developmentLab, productionSamples
+    case offline, developmentLab, productionPersonal
 
     static let containerID = "iCloud.com.spectatore.MilkTap"
     static let labZone = "MilkTapFamilyV1"
 
     enum Transport: Sendable { case none, development, production }
-    enum Eligibility: Sendable { case none, fictionalLab, generatedOnly }
 
     var transport: Transport {
         switch self {
         case .offline: .none
         case .developmentLab: .development
-        case .productionSamples: .production
-        }
-    }
-
-    var eligibility: Eligibility {
-        switch self {
-        case .offline: .none
-        case .developmentLab: .fictionalLab
-        case .productionSamples: .generatedOnly
+        case .productionPersonal: .production
         }
     }
 
@@ -31,13 +22,13 @@ enum CloudConfiguration: String, Sendable {
         switch self {
         case .offline: ""
         case .developmentLab: Self.labZone
-        case .productionSamples: SampleClock.zoneName
+        case .productionPersonal: SyncBinding.personalZone
         }
     }
 
     static var compiled: Self {
         #if MILKTAP_PRODUCTION_CLOUD
-        .productionSamples
+        .productionPersonal
         #elseif DEBUG && MILKTAP_CLOUD_LAB
         .developmentLab
         #else
@@ -59,23 +50,30 @@ enum CloudConfiguration: String, Sendable {
     }
 
     func permits(_ store: TrackerStore) -> Bool {
-        switch eligibility {
-        case .none: false
-        case .fictionalLab: !store.samples && store.fileURL.lastPathComponent == "fictional-lab.json"
-        case .generatedOnly: store.samples && store.fileURL.lastPathComponent == SampleClock.fileName
+        guard !store.samples else { return false }
+        switch self {
+        case .offline: return false
+        case .developmentLab: return store.fileURL.lastPathComponent == "fictional-lab.json"
+        case .productionPersonal: return store.fileURL.lastPathComponent == "tracker.json"
         }
     }
 
+    // Preparing or accepting a share is possible before this device binds.
+    // Only a bound, opted-in store may exchange session records.
     func authorize(_ store: TrackerStore, binding: SyncBinding) throws {
         guard permits(store), binding.zoneName == zoneName else { throw CloudFailure.ineligible }
         try binding.validate()
     }
 
+    func requireConsent(_ store: TrackerStore, binding: SyncBinding) throws {
+        try authorize(store, binding: binding)
+        let state = try store.read()
+        guard !state.isSample, state.syncEnabled, state.ownerAccountID == binding.accountID,
+              state.binding == binding else { throw CloudFailure.interrupted }
+    }
+
     func check(_ records: [SyncRecord]) throws {
-        switch eligibility {
-        case .none: throw CloudFailure.ineligible
-        case .fictionalLab: try records.forEach { try $0.validate(samples: false) }
-        case .generatedOnly: try records.forEach { try $0.validateSample() }
-        }
+        guard self != .offline else { throw CloudFailure.ineligible }
+        for row in records { try row.validate(samples: false) }
     }
 }

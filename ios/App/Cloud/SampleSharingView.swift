@@ -16,11 +16,6 @@ struct SampleSharingView: View {
                 Form {
                     exercise
                     history
-                    Section("Sharing") {
-                        SyncStatus(model: model, cloud: cloud)
-                        SyncRows(model: model, cloud: cloud)
-                    }
-                    .listRowBackground(Color.milkSurface)
                     visibility
                     preview
                 }
