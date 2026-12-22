@@ -1,0 +1,202 @@
+#if DEBUG && targetEnvironment(simulator)
+import CloudKit
+import XCTest
+@testable import MilkTap
+
+/// Both phones exercise the real merge, token and batch code against one
+/// in-memory zone. Nothing here constructs a container or accesses an account.
+final class ZoneExchangeTests: XCTestCase {
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let zone = SimulatedZone()
+    private let start = Date(timeIntervalSince1970: 1_735_697_400)
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func phone(_ name: String, shared: Bool) throws -> ZoneExchange {
+        let binding = SyncBinding(accountID: name, zoneName: zone.zone.zoneName,
+                                  ownerName: zone.zone.ownerName, shared: shared)
+        let store = TrackerStore(fileURL: directory.appendingPathComponent(name + ".json"))
+        try store.update { try $0.connect(binding, includeLocal: false) }
+        return ZoneExchange(store: store, binding: binding, transport: zone)
+    }
+
+    func testPartnerSwitchAndOwnerStopConvergeWithIncrementalTokens() async throws {
+        let a = try phone("owner", shared: false)
+        let b = try phone("partner", shared: true)
+        try a.store.update { try $0.apply(.start(.left), now: start) }
+        try await a.exchange {}
+        try await b.exchange {}
+        let left = try XCTUnwrap(b.store.read().active)
+        XCTAssertEqual(left.start, start)
+        XCTAssertEqual(try b.store.read().changeToken, SimulatedZone.token(1))
+
+        try b.store.update { try $0.apply(.switchSide(left.revision), now: start.addingTimeInterval(600)) }
+        try await b.exchange {}
+        try await a.exchange {}
+        let right = try XCTUnwrap(a.store.read().active)
+        XCTAssertEqual(right.id, left.id)
+        XCTAssertEqual(right.start, start)
+        XCTAssertEqual(right.side, .right)
+        try a.store.update { try $0.apply(.stop(right.revision), now: start.addingTimeInterval(1200)) }
+        try await a.exchange {}
+        try await b.exchange {}
+        try await a.exchange {}
+        let recovered = try phone("replacement", shared: true)
+        try await recovered.exchange {} // Three successive change pages from token zero.
+        let expected = try a.store.read().feeds
+        XCTAssertEqual(expected.count, 1)
+        XCTAssertEqual(expected.first?.duration(on: .left), 600)
+        XCTAssertEqual(expected.first?.duration(on: .right), 600)
+        for phone in [a, b, recovered] {
+            let state = try phone.store.read()
+            XCTAssertNil(state.active)
+            XCTAssertEqual(state.feeds, expected)
+            XCTAssertTrue(state.pendingChanges.isEmpty)
+            XCTAssertEqual(state.changeToken, SimulatedZone.token(3))
+            XCTAssertNotNil(state.lastSync)
+        }
+    }
+
+    func testQuotaAndLostResponseKeepOutboxUntilReplayWithoutDuplicateWrite() async throws {
+        let phone = try phone("owner", shared: false)
+        let feed = Feed(segments: [.init(side: .left, start: start, end: start.addingTimeInterval(300))])
+        try phone.store.update { try $0.apply(.save(feed)) }
+        let queued = try phone.store.read().pendingChanges
+        for code in [CKError.Code.quotaExceeded, .networkFailure] {
+            await zone.failNextSave(code)
+            do {
+                try await phone.exchange {}
+                XCTFail("Expected transport failure")
+            } catch {
+                XCTAssertEqual((error as NSError).domain, CKErrorDomain)
+                XCTAssertEqual((error as NSError).code, code.rawValue)
+            }
+            XCTAssertEqual(try phone.store.read().pendingChanges, queued)
+            XCTAssertNil(try phone.store.read().lastSync)
+        }
+        try await phone.exchange {}
+        XCTAssertTrue(try phone.store.read().pendingChanges.isEmpty)
+        XCTAssertEqual(try phone.store.read().feeds, [feed])
+        let writes = await zone.transactions
+        XCTAssertEqual(writes, 1)
+    }
+
+    func testBatchCollisionRetriesAndStalePageStillFindsCompetingTimer() async throws {
+        let a = try phone("owner", shared: false)
+        let b = try phone("partner", shared: true)
+        // B actually started first, but A reached the server first.
+        try a.store.update { try $0.apply(.start(.right), now: start.addingTimeInterval(5)) }
+        try b.store.update { try $0.apply(.start(.left), now: start) }
+        await zone.collideOnce()
+        try await a.exchange {}
+        let attempts = await zone.saveAttempts
+        XCTAssertEqual(attempts, 2)
+        let winner = try XCTUnwrap(b.store.read().active)
+        let parked = try XCTUnwrap(a.store.read().active)
+        // B's pull sees an outdated empty page. Its batch must follow the
+        // fresh head pointer and save both versions in the same transaction.
+        await zone.stalePageOnce()
+        try await b.exchange {}
+        let writes = await zone.lastBatch
+        XCTAssertEqual(Set(writes.map(\.id)), [winner.id, parked.id])
+        XCTAssertEqual(writes.first { $0.id == winner.id }?.value, .active(winner))
+        XCTAssertEqual(writes.first { $0.id == parked.id }?.value, .parked(parked))
+        let head = await zone.activePointer
+        XCTAssertEqual(head, winner.id.uuidString)
+        try await a.exchange {}
+        try await b.exchange {}
+        for phone in [a, b] {
+            let state = try phone.store.read()
+            XCTAssertEqual(state.active, winner)
+            XCTAssertTrue(state.conflicts.contains { $0.other.id == parked.id })
+            XCTAssertTrue(state.pendingChanges.isEmpty)
+        }
+    }
+
+    func testAccountChangeDuringPullCannotAdvanceTokenOrExposeIncomingFeed() async throws {
+        let a = try phone("owner", shared: false)
+        let b = try phone("partner", shared: true)
+        try a.store.update { try $0.apply(.start(.right), now: start) }
+        try await a.exchange {}
+        let before = try b.store.read()
+        await zone.changeAccountOnNextPage()
+        do {
+            try await b.exchange {}
+            XCTFail("An account change must interrupt the pull")
+        } catch CloudFailure.wrongAccount {}
+        XCTAssertEqual(try b.store.read(), before)
+    }
+}
+
+private actor SimulatedZone: ZoneTransport {
+    nonisolated let zone = CKRecordZone.ID(zoneName: "FictionalZone", ownerName: "owner")
+    private var records: [CKRecord.ID: CKRecord] = [:]
+    private var pages: [[SyncRecord]] = []
+    private var failure: CKError.Code?
+    private var collision = false
+    private var stale = false
+    private var changeAccount = false
+    private var wrongAccount = false
+
+    private(set) var saveAttempts = 0
+    var transactions: Int { pages.count }
+    var lastBatch: [SyncRecord] { pages.last ?? [] }
+    var activePointer: String? {
+        records.values.first { $0.recordType == CloudKitZone.headType }?["activeID"] as? String
+    }
+
+    static func token(_ index: Int) -> Data { Data(String(index).utf8) }
+
+    func failNextSave(_ code: CKError.Code) { failure = code }
+    func collideOnce() { collision = true }
+    func stalePageOnce() { stale = true }
+    func changeAccountOnNextPage() { changeAccount = true }
+
+    func verifyAccount() async throws {
+        if wrongAccount { throw CloudFailure.wrongAccount }
+    }
+
+    func readRecords(_ ids: [CKRecord.ID]) async throws -> [CKRecord.ID: CKRecord] {
+        var fetched: [CKRecord.ID: CKRecord] = [:]
+        for id in ids { fetched[id] = records[id]?.copy() as? CKRecord }
+        return fetched
+    }
+
+    func saveAtomically(_ batch: [CKRecord]) async throws {
+        saveAttempts += 1
+        if collision {
+            collision = false
+            throw CloudFailure.conflict
+        }
+        let error = failure
+        failure = nil
+        if error == .quotaExceeded {
+            throw NSError(domain: CKErrorDomain, code: CKError.Code.quotaExceeded.rawValue)
+        }
+        let rows = try batch.filter { $0.recordType == CloudKitZone.recordType }.map(CloudKitZone.decode)
+        var next = records
+        for record in batch {
+            guard record.recordID.zoneID == zone, let copy = record.copy() as? CKRecord else {
+                throw CloudFailure.invalidRecord
+            }
+            next[record.recordID] = copy
+        }
+        records = next
+        pages.append(rows)
+        // Simulate the reply disappearing after the server accepted the writes.
+        if let error { throw NSError(domain: CKErrorDomain, code: error.rawValue) }
+    }
+
+    func changes(since token: Data?) async throws -> ZonePage {
+        let index = token.flatMap { Int(String(decoding: $0, as: UTF8.self)) } ?? 0
+        if changeAccount { wrongAccount = true }
+        if stale || index >= pages.count {
+            stale = false
+            return ZonePage(rows: [], token: Self.token(index), more: false)
+        }
+        return ZonePage(rows: pages[index], token: Self.token(index + 1), more: index + 1 < pages.count)
+    }
+}
+#endif
