@@ -201,7 +201,7 @@ struct SettingsView: View {
     }
 }
 
-private struct PrivacyNotice: View {
+struct PrivacyNotice: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {

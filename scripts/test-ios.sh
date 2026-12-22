@@ -32,4 +32,12 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
     sleep 3
     xcrun simctl io "$device" screenshot "$RUNNER_TEMP/milk-tap-screens/$appearance.png"
   done
+  # Sample the main secondary screens in dark appearance on the same device.
+  for scene in active editor settings guide controls export restore privacy; do
+    export SIMCTL_CHILD_MILK_TAP_UI_TEST="$(uuidgen)"
+    export SIMCTL_CHILD_MILK_TAP_SCREEN="$scene"
+    xcrun simctl launch --terminate-running-process "$device" com.spectatore.MilkTap
+    sleep 3
+    xcrun simctl io "$device" screenshot "$RUNNER_TEMP/milk-tap-screens/dark-$scene.png"
+  done
 fi

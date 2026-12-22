@@ -63,7 +63,15 @@ private struct LaunchView: View {
     var body: some View {
         Group {
             if let model {
+                #if DEBUG && targetEnvironment(simulator)
+                if let scene = DemoHistory.scene, scene != "active" {
+                    DemoScreen(model: model, scene: scene)
+                } else {
+                    Dashboard(model: model)
+                }
+                #else
                 Dashboard(model: model)
+                #endif
             } else if let problem {
                 ContentUnavailableView {
                     Label("History unavailable", systemImage: "lock")
