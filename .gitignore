@@ -26,3 +26,7 @@ __pycache__/
 *.db
 *.sql.gz
 tracker.json*
+fictional-lab.json*
+*.milktap
+build/
+export_options.plist

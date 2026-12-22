@@ -62,8 +62,7 @@ workflows:
           archive="$CM_BUILD_DIR/build/MilkTap.xcarchive"
           xcodebuild -quiet -project ios/MilkTap.xcodeproj -scheme MilkTap \
             -configuration Release -destination 'generic/platform=iOS' \
-            -archivePath "$archive" CURRENT_PROJECT_VERSION="$PROJECT_BUILD_NUMBER" \
-            MILK_TAP_API_BASE_URL= archive
+            -archivePath "$archive" CURRENT_PROJECT_VERSION="$PROJECT_BUILD_NUMBER" archive
           python3 ios/scripts/verify_archive.py "$archive"
           python3 - <<'PY'
           import os
@@ -76,7 +75,7 @@ workflows:
               raise SystemExit("Unexpected app identifier")
           if info.get("MilkTapAppGroup") != "group.com.spectatore.MilkTap":
               raise SystemExit("Unexpected shared App Group")
-          if info.get("MilkTapAPIBaseURL") or info.get("CFBundleVersion") != os.environ["PROJECT_BUILD_NUMBER"]:
+          if info.get("CFBundleVersion") != os.environ["PROJECT_BUILD_NUMBER"]:
               raise SystemExit("Expected the offline configuration and Codemagic build number")
           PY
       - name: Export one internal testing IPA

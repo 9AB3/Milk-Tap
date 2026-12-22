@@ -1,9 +1,0 @@
-alembic>=1.16,<2
-cryptography>=46
-fastapi>=0.119,<1
-httpx2>=2.18,<3
-psycopg[binary]>=3.2,<4
-pydantic>=2.11,<3
-PyJWT[crypto]>=2.12,<3
-SQLAlchemy>=2.0,<2.1
-uvicorn>=0.35,<1

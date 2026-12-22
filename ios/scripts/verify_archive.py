@@ -6,7 +6,6 @@ import plistlib
 from pathlib import Path
 import subprocess
 import sys
-from urllib.parse import urlsplit
 from xml.parsers.expat import ExpatError
 
 
@@ -54,20 +53,20 @@ def verify_bundle(bundle, group):
     return info, entitlements
 
 
-def verify_api(url, expected):
-    if not url:
-        require(not expected, "The archive has no cloud server configured")
-        print("Offline build. Apple registration and cloud sync are unavailable.")
-        return
-    parsed = urlsplit(url)
-    require(parsed.scheme == "https" and parsed.hostname and not parsed.query and not parsed.fragment
-            and parsed.username is None and parsed.password is None and "$(" not in url,
-            "Set a valid HTTPS address in MILK_TAP_API_BASE_URL")
-    if expected:
-        require(url.rstrip("/") == expected.rstrip("/"), "The archive uses a different API server")
+def verify_offline(host, signatures):
+    require(host.get("NSSupportsLiveActivities") is True, "Live Activities missing")
+    require(not host.get("CKSharingSupported") and not host.get("MilkTapCloudContainer"),
+            "Distribution must not enable the fictional sharing lab")
+    require("remote-notification" not in host.get("UIBackgroundModes", []),
+            "Unexpected cloud notification mode")
+    for signature in signatures:
+        require(not signature.get("get-task-allow"), "Debug signature in distribution archive")
+        require(not any(key.startswith("com.apple.developer.icloud") for key in signature),
+                "Unexpected iCloud entitlement in the offline archive")
+        require("aps-environment" not in signature, "Unexpected push entitlement")
 
 
-def verify(archive, expected):
+def verify(archive):
     app = archive / "Products/Applications/MilkTap.app"
     widget = app / "PlugIns/MilkTapWidget.appex"
     group = read_plist(app / "Info.plist").get("MilkTapAppGroup", "")
@@ -84,19 +83,16 @@ def verify(archive, expected):
     team = host_signature.get("com.apple.developer.team-identifier")
     require(team and team == widget_signature.get("com.apple.developer.team-identifier"),
             "App and widget must share a signing team")
-    require("Default" in host_signature.get("com.apple.developer.applesignin", []),
-            "Sign in with Apple entitlement is missing")
-    verify_api(host.get("MilkTapAPIBaseURL"), expected)
+    verify_offline(host, [host_signature, widget_signature])
     print(f"Verified Milk Tap {host['CFBundleShortVersionString']} build {host['CFBundleVersion']} and widget.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="Path to MilkTap.xcarchive")
-    parser.add_argument("--expected-api-url", help="Require this exact HTTPS server for a cloud-enabled build")
     args = parser.parse_args()
     try:
-        verify(args.archive, args.expected_api_url)
+        verify(args.archive)
     except (ValueError, plistlib.InvalidFileException, OSError, subprocess.CalledProcessError) as exc:
         sys.exit(f"Archive verification failed. {exc}")
 

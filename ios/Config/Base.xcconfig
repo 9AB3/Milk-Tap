@@ -1,7 +1,10 @@
 // Shared by the app, its extension and both test bundles.
 MILK_TAP_BUNDLE_ID = com.spectatore.MilkTap
 MILK_TAP_APP_GROUP = group.$(MILK_TAP_BUNDLE_ID)
-MILK_TAP_API_BASE_URL =
+MILK_TAP_DEBUG_PLIST = Config/App/Info.plist
+MILK_TAP_DEBUG_ENTITLEMENTS = Config/App/MilkTap.entitlements
+MILK_TAP_CLOUD_CONTAINER =
+MILK_TAP_DEBUG_FLAGS =
 MILK_TAP_PRIVACY_URL =
 MARKETING_VERSION = 1.0.0
 CURRENT_PROJECT_VERSION = 1

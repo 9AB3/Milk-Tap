@@ -8,7 +8,27 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from verify_archive import signed_entitlements
+from verify_archive import signed_entitlements, verify_offline
+
+
+class OfflineBoundaryTests(unittest.TestCase):
+    def test_only_the_offline_app_can_ship(self):
+        root = Path(__file__).resolve().parents[1] / "Config"
+        def load(relative):
+            return plistlib.loads((root / relative).read_bytes())
+        info = load('App/Info.plist')
+        signatures = [load('App/MilkTap.entitlements'), load('Widget/MilkTapWidget.entitlements')]
+        verify_offline(info, signatures)
+        self.assertEqual(signatures[0], signatures[1])
+        for plist, signed in [
+            (load('App/CloudLab-Info.plist'), signatures),
+            (info, [signatures[0], load('App/CloudLab.entitlements')]),
+            (info, [{"get-task-allow": True}]),
+            (info, [{"aps-environment": "production"}]),
+            ({}, signatures),
+        ]:
+            with self.assertRaises(ValueError):
+                verify_offline(plist, signed)
 
 
 class SignedEntitlementsTests(unittest.TestCase):
