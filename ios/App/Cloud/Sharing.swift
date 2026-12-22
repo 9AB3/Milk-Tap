@@ -2,13 +2,43 @@
 import CloudKit
 import UIKit
 
+/// Values are taken from Apple's metadata, never from query parameters.
+struct InvitationPolicy {
+    let containerID: String
+    let shareID: CKRecord.ID
+    let publicPermission: CKShare.ParticipantPermission
+    let role: CKShare.ParticipantRole
+    let permission: CKShare.ParticipantPermission
+    let status: CKShare.ParticipantAcceptanceStatus
+    let owner: String?
+
+    func verify(expectedContainer: String?) throws -> String {
+        guard containerID == expectedContainer, !containerID.isEmpty,
+              shareID.recordName == CKRecordNameZoneWideShare,
+              shareID.zoneID.zoneName == CloudKitZone.family, publicPermission == .none,
+              role == .privateUser, permission == .readWrite,
+              status == .pending || status == .accepted,
+              let owner, !owner.isEmpty, owner != CKCurrentUserDefaultName
+        else { throw CloudFailure.invalidInvitation }
+        return owner
+    }
+
+    static func privateURL(_ value: String) -> URL? {
+        guard let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme?.lowercased() == "https", let host = url.host?.lowercased(),
+              url.user == nil, url.password == nil, url.port == nil,
+              host == "icloud.com" || host.hasSuffix(".icloud.com") else { return nil }
+        return url
+    }
+}
+
 extension CloudKitZone {
     private func readShare() async throws -> CKShare? {
         do {
             guard let share = try await db.record(for: shareID) as? CKShare else { throw CloudFailure.invalidRecord }
             guard share.publicPermission == .none,
                   share.participants.filter({ $0.role != .owner && $0.acceptanceStatus != .removed }).count <= 1
-            else { throw CloudFailure.invalidInvitation }
+            else { throw binding.shared ? CloudFailure.removed : CloudFailure.invalidInvitation }
             return share
         } catch let error as CKError where error.code == .unknownItem {
             return nil
@@ -76,15 +106,13 @@ extension CloudKitZone {
     }
 
     static func validate(_ metadata: CKShare.Metadata, container: CKContainer) throws -> String {
-        guard metadata.containerIdentifier == container.containerIdentifier,
-              metadata.share.recordID.recordName == CKRecordNameZoneWideShare,
-              metadata.share.recordID.zoneID.zoneName == family,
-              metadata.share.publicPermission == .none, metadata.participantRole == .privateUser,
-              metadata.participantPermission == .readWrite,
-              [.pending, .accepted].contains(metadata.participantStatus),
-              let owner = metadata.ownerIdentity.userRecordID?.recordName
-        else { throw CloudFailure.invalidInvitation }
-        return owner
+        let id = metadata.share.recordID
+        let policy = InvitationPolicy(containerID: metadata.containerIdentifier, shareID: id,
+                                      publicPermission: metadata.share.publicPermission,
+                                      role: metadata.participantRole, permission: metadata.participantPermission,
+                                      status: metadata.participantStatus,
+                                      owner: metadata.ownerIdentity.userRecordID?.recordName ?? id.zoneID.ownerName)
+        return try policy.verify(expectedContainer: container.containerIdentifier)
     }
 
     static func acceptedZone(in container: CKContainer, owner: String?) async throws -> CKRecordZone.ID {

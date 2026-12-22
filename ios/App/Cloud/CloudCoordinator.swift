@@ -44,6 +44,13 @@ final class CloudCoordinator: ObservableObject {
 
     @Published private(set) var partner: PartnerInfo?
     @Published private(set) var missingZone = false
+    struct ExistingShare: Identifiable {
+        let id = UUID()
+        let account: String
+        let name: String?
+        let snapshot: TrackerState
+    }
+    @Published var existingShare: ExistingShare?
     private var container: CKContainer?
     private var accountObservation: AnyCancellable?
     private var requested = false
@@ -100,6 +107,7 @@ final class CloudCoordinator: ObservableObject {
 
     private func accountChanged() {
         lastAccountEvent = UUID()
+        existingShare = nil
         flight?.cancel()
         registered.removeAll()
         partner = nil
@@ -144,7 +152,8 @@ final class CloudCoordinator: ObservableObject {
                 issue = "Background updates are unavailable. Open Milk Tap or tap Sync Now to refresh."
             }
         }
-        try await zone.exchange { [weak self] in self?.onChange?() }
+        let exchange = ZoneExchange(store: store, binding: zone.binding, transport: zone)
+        try await exchange.exchange { [weak self] in self?.onChange?() }
     }
 
     func pause() {
@@ -158,7 +167,7 @@ final class CloudCoordinator: ObservableObject {
         } catch { issue = error.localizedDescription }
     }
 
-    func enable(snapshot: TrackerState, recreate: Bool = false) {
+    func enable(snapshot: TrackerState, recreate: Bool = false, approved: ExistingShare? = nil) {
         guard let container else { return }
         run {
             let id = try await CloudKitZone.account(container)
@@ -171,8 +180,15 @@ final class CloudCoordinator: ObservableObject {
             if !binding.shared {
                 try await zone.ensurePrivateZone(allowCreation: snapshot.binding == nil || recreate)
             }
-            _ = try await zone.partner()
+            let other = try await zone.partner()
             try await zone.verifyAccount()
+            // A replacement phone might already have an unrelated local log.
+            // Obtain explicit consent before uploading it into an existing share.
+            if let other, snapshot.binding == nil, snapshot.active != nil || !snapshot.feeds.isEmpty,
+               approved?.account != id || approved?.name != other.name {
+                self.existingShare = ExistingShare(account: id, name: other.name, snapshot: snapshot)
+                return
+            }
             try self.store.update { current in
                 guard current.contentRevision == snapshot.contentRevision, current.binding == snapshot.binding
                 else { throw TrackerError.historyChanged }
@@ -196,9 +212,7 @@ final class CloudCoordinator: ObservableObject {
     }
 
     func openLink(_ value: String) {
-        guard let container, let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
-              url.scheme == "https", let host = url.host?.lowercased(),
-              host == "icloud.com" || host.hasSuffix(".icloud.com") else {
+        guard let container, let url = InvitationPolicy.privateURL(value) else {
             issue = Self.message(CloudFailure.invalidInvitation)
             return
         }

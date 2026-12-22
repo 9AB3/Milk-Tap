@@ -38,6 +38,17 @@ struct SyncRows: View {
         } message: {
             Text("This combines all test feeds on this iPhone with the current Apple Account’s iCloud history. Any partner already connected there can read, edit and delete them. Only use fictional records.")
         }
+        .alert("Share this iPhone’s history too?", isPresented: Binding(
+            get: { cloud.existingShare != nil },
+            set: { if !$0 { cloud.existingShare = nil } }
+        ), presenting: cloud.existingShare) { existing in
+            Button("Keep separate", role: .cancel) {}
+            Button("Share these feeds") {
+                cloud.enable(snapshot: existing.snapshot, approved: existing)
+            }
+        } message: { existing in
+            Text("Your iCloud history is already shared with \(existing.name ?? "a partner"). They can read and change all \(existing.snapshot.feeds.count) local feeds and any active timer. Keep separate to leave sync off.")
+        }
         if cloud.missingZone {
             RecreateButton(model: model, cloud: cloud)
         }

@@ -15,7 +15,23 @@ struct PartnerInfo: Equatable {
     var url: URL?
 }
 
-struct CloudKitZone {
+struct ZonePage {
+    let rows: [SyncRecord]
+    let token: Data
+    let more: Bool
+}
+
+/// Keep the exchange, transaction ordering and conflict retries executable in
+/// tests with real CKRecord values but no account, credentials or network.
+protocol ZoneTransport {
+    var zone: CKRecordZone.ID { get }
+    func verifyAccount() async throws
+    func readRecords(_ ids: [CKRecord.ID]) async throws -> [CKRecord.ID: CKRecord]
+    func saveAtomically(_ records: [CKRecord]) async throws
+    func changes(since: Data?) async throws -> ZonePage
+}
+
+struct CloudKitZone: ZoneTransport {
     static let family = "MilkTapFamilyV1"
     static let recordType = "MilkTapSession"
     static let headType = "MilkTapHead"
@@ -29,7 +45,6 @@ struct CloudKitZone {
     var zone: CKRecordZone.ID {
         CKRecordZone.ID(zoneName: binding.zoneName, ownerName: binding.ownerName)
     }
-    private var headID: CKRecord.ID { CKRecord.ID(recordName: "current", zoneID: zone) }
     var shareID: CKRecord.ID { CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zone) }
 
     static func account(_ container: CKContainer) async throws -> String {
@@ -75,60 +90,12 @@ struct CloudKitZone {
         guard record.recordType == recordType, let data = record["payload"] as? Data,
               data.count <= 900_000,
               let event = try? JSONDecoder().decode(SyncRecord.self, from: data),
-              event.id.uuidString == record.recordID.recordName
+              event.id.uuidString == record.recordID.recordName, (try? event.validate()) != nil
         else { throw CloudFailure.invalidRecord }
         return event
     }
 
-    private func currentState() throws -> TrackerState {
-        let current = try store.read()
-        guard current.binding == binding, current.syncEnabled else { throw CloudFailure.interrupted }
-        return current
-    }
-
-    // Advance the token in the *same* locked commit as its changes. If the app
-    // exits before this point the page is replayed. Never infer deletions from
-    // a missing row or an empty zone. Deletions are explicit versioned values.
-    private func pull(changed: @MainActor () -> Void) async throws {
-        let bytes = try currentState().changeToken
-        var token = bytes.flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
-        var reset = false
-        while true {
-            try Task.checkCancellation()
-            do {
-                let page = try await db.recordZoneChanges(inZoneWith: zone, since: token, resultsLimit: 200)
-                var rows: [SyncRecord] = []
-                for result in page.modificationResultsByID.values {
-                    let record = try result.get().record
-                    if record.recordType == Self.recordType {
-                        rows.append(try Self.decode(record))
-                    }
-                }
-                if binding.shared && page.deletions.contains(where: { $0.recordID == shareID }) {
-                    throw CloudFailure.removed
-                }
-                let data = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
-                try await verifyAccount()
-                try store.update { state in
-                    guard state.binding == binding, state.syncEnabled else { throw CloudFailure.interrupted }
-                    try state.merge(rows, for: binding)
-                    state.changeToken = data
-                }
-                if !rows.isEmpty { await changed() }
-                token = page.changeToken
-                if !page.moreComing { return }
-            } catch let error as CKError where error.code == .changeTokenExpired && !reset {
-                reset = true
-                token = nil
-            }
-        }
-    }
-
-    private func recordID(_ id: UUID) -> CKRecord.ID {
-        CKRecord.ID(recordName: id.uuidString, zoneID: zone)
-    }
-
-    private func readRecords(_ ids: [CKRecord.ID]) async throws -> [CKRecord.ID: CKRecord] {
+    func readRecords(_ ids: [CKRecord.ID]) async throws -> [CKRecord.ID: CKRecord] {
         var values: [CKRecord.ID: CKRecord] = [:]
         let results = try await db.records(for: ids)
         for key in ids {
@@ -139,21 +106,91 @@ struct CloudKitZone {
         return values
     }
 
+    func saveAtomically(_ records: [CKRecord]) async throws {
+        let result = try await db.modifyRecords(saving: records, deleting: [],
+                                                savePolicy: .ifServerRecordUnchanged, atomically: true)
+        for record in records {
+            guard let saved = result.saveResults[record.recordID] else { throw CloudFailure.invalidRecord }
+            _ = try saved.get()
+        }
+    }
+
+    func changes(since bytes: Data?) async throws -> ZonePage {
+        let token = bytes.flatMap {
+            try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0)
+        }
+        let page = try await db.recordZoneChanges(inZoneWith: zone, since: token, resultsLimit: 200)
+        var rows: [SyncRecord] = []
+        for result in page.modificationResultsByID.values {
+            let record = try result.get().record
+            if record.recordType == Self.recordType { rows.append(try Self.decode(record)) }
+        }
+        if binding.shared && page.deletions.contains(where: { $0.recordID == shareID }) {
+            throw CloudFailure.removed
+        }
+        let data = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
+        return ZonePage(rows: rows, token: data, more: page.moreComing)
+    }
+}
+
+struct ZoneExchange {
+    let store: TrackerStore
+    let binding: SyncBinding
+    let transport: any ZoneTransport
+
+    private var headID: CKRecord.ID { CKRecord.ID(recordName: "current", zoneID: transport.zone) }
+
+    private func currentState() throws -> TrackerState {
+        let current = try store.read()
+        guard current.binding == binding, current.syncEnabled else { throw CloudFailure.interrupted }
+        return current
+    }
+
+    // Advance each token with its page under one lock. Empty pages never
+    // imply deletion. Only explicit, versioned tombstones delete feeds.
+    private func pull(changed: @MainActor () -> Void) async throws {
+        var token = try currentState().changeToken
+        var reset = false
+        while true {
+            try Task.checkCancellation()
+            do {
+                let page = try await transport.changes(since: token)
+                try await transport.verifyAccount()
+                try store.update { state in
+                    guard state.binding == binding, state.syncEnabled else { throw CloudFailure.interrupted }
+                    try state.merge(page.rows, for: binding)
+                    state.changeToken = page.token
+                }
+                if !page.rows.isEmpty { await changed() }
+                token = page.token
+                if !page.more { return }
+            } catch let error as CKError where error.code == .changeTokenExpired && !reset {
+                reset = true
+                token = nil
+            }
+        }
+    }
+
+    private func recordID(_ id: UUID) -> CKRecord.ID {
+        CKRecord.ID(recordName: id.uuidString, zoneID: transport.zone)
+    }
+
     // One zone-wide CAS record serializes simultaneous starts, even with
     // different session IDs. Keep each fetched CKRecord's server change tag.
     private func sendBatch(_ batch: [SyncRecord], changed: @MainActor () -> Void) async throws {
         let keys = Set(batch.map { recordID($0.id) })
-        var remote = try await readRecords([headID] + Array(keys))
-        let head = remote.removeValue(forKey: headID) ?? CKRecord(recordType: Self.headType, recordID: headID)
-        guard head.recordType == Self.headType else { throw CloudFailure.invalidRecord }
+        var remote = try await transport.readRecords([headID] + Array(keys))
+        let head = remote.removeValue(forKey: headID) ?? CKRecord(recordType: CloudKitZone.headType, recordID: headID)
+        guard head.recordType == CloudKitZone.headType else { throw CloudFailure.invalidRecord }
         if let pointer = head["activeID"] as? String, let active = UUID(uuidString: pointer),
            !keys.contains(recordID(active)) {
-            let current = try await db.record(for: recordID(active))
-            remote[current.recordID] = current
+            let key = recordID(active)
+            guard let current = try await transport.readRecords([key])[key] else { throw CloudFailure.invalidRecord }
+            remote[key] = current
         }
 
-        let others = try remote.values.map(Self.decode)
-        try await verifyAccount()
+        let others = try remote.values.map(CloudKitZone.decode)
+        try await transport.verifyAccount()
         let merged = try store.update { state in
             guard state.binding == binding, state.syncEnabled else { throw CloudFailure.interrupted }
             try state.merge(others, for: binding)
@@ -163,7 +200,7 @@ struct CloudKitZone {
         guard !submitted.isEmpty else { return }
         let writes: [CKRecord] = try submitted.map { value in
             let id = recordID(value.id)
-            let record = remote[id] ?? CKRecord(recordType: Self.recordType, recordID: id)
+            let record = remote[id] ?? CKRecord(recordType: CloudKitZone.recordType, recordID: id)
             record["payload"] = try JSONEncoder().encode(value) as NSData
             return record
         }
@@ -177,16 +214,11 @@ struct CloudKitZone {
             head["activeID"] = nil
         }
         head["transactionID"] = UUID().uuidString as NSString
-        try await verifyAccount()
+        try await transport.verifyAccount()
         let fresh = try currentState()
         guard fresh.contentRevision == merged.contentRevision else { throw CloudFailure.conflict }
-        let result = try await db.modifyRecords(saving: [head] + writes, deleting: [],
-                                                savePolicy: .ifServerRecordUnchanged, atomically: true)
-        for record in [head] + writes {
-            guard let saved = result.saveResults[record.recordID] else { throw CloudFailure.invalidRecord }
-            _ = try saved.get()
-        }
-        try await verifyAccount()
+        try await transport.saveAtomically([head] + writes)
+        try await transport.verifyAccount()
         try store.update {
             guard $0.binding == binding else { throw CloudFailure.interrupted }
             try $0.acknowledge(submitted, for: binding)
@@ -202,6 +234,8 @@ struct CloudKitZone {
 
     func exchange(changed: @MainActor () -> Void) async throws {
         var retries = 0
+        _ = try currentState()
+        try await transport.verifyAccount()
         try await pull(changed: changed)
         while true {
             let pending = try currentState().pendingChanges
@@ -214,7 +248,7 @@ struct CloudKitZone {
                 try await pull(changed: changed)
             }
         }
-        try await verifyAccount()
+        try await transport.verifyAccount()
         try store.update {
             guard $0.binding == binding, $0.syncEnabled else { throw CloudFailure.interrupted }
             if $0.pendingChanges.isEmpty { $0.lastSync = Date() }
