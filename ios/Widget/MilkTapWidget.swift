@@ -45,6 +45,9 @@ private struct Provider: TimelineProvider {
         if let surface = entry.surface, !surface.running, let start = surface.start, start > entry.date {
             entries.append(FeedEntry(date: start, surface: surface))
         }
+        if let surface = entry.surface, let reminder = surface.reminder, reminder > entry.date {
+            entries.append(FeedEntry(date: reminder, surface: surface))
+        }
         // Relative labels and timers are updated by iOS between snapshots.
         completion(Timeline(entries: entries, policy: .after(entry.date.addingTimeInterval(1800))))
     }
@@ -148,6 +151,16 @@ private struct TrackerFace: View {
                         }
                         .accessibilityLabel("Time since the last feed started")
                         .accessibilityValue(Text(start, style: .relative))
+                        if panel == .right, let due = surface.reminder, due > entry.date {
+                            HStack(spacing: 2) {
+                                Image(systemName: "bell.fill").accessibilityHidden(true)
+                                Text(due, style: .time)
+                            }
+                            .font(.caption2.weight(.medium))
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Next reminder")
+                            .accessibilityValue(Text(due, style: .time))
+                        }
                     }
                 }
             }

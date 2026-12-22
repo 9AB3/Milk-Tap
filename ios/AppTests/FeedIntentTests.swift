@@ -133,6 +133,24 @@ final class FeedIntentTests: XCTestCase {
         XCTAssertNil(FeedSurface(try partner.read()).start)
     }
 
+    func testReminderProjectionIsLocalPrivateAndExpires() throws {
+        var state = TrackerState()
+        var settings = state.settings
+        settings.remindersEnabled = true
+        try state.apply(.settings(settings))
+        try state.apply(.start(.left), now: start)
+        let completed = start.addingTimeInterval(600)
+        try state.apply(.stop(XCTUnwrap(state.active?.revision)), now: completed)
+        let due = start.addingTimeInterval(3 * 3600)
+        XCTAssertEqual(FeedSurface(state, now: completed).reminder, due)
+        XCTAssertNil(FeedSurface(state, now: due).reminder)
+        state.choosePrivacy(false)
+        XCTAssertNil(FeedSurface(state, now: completed).reminder)
+        state.choosePrivacy(true)
+        try state.apply(.start(.right), now: completed)
+        XCTAssertNil(FeedSurface(state, now: completed).reminder)
+    }
+
     func testDeletingLatestRestoresPreviousStartInBothPanels() throws {
         var state = TrackerState()
         let first = Feed(segments: [.init(side: .left, start: start, end: start.addingTimeInterval(1800))])

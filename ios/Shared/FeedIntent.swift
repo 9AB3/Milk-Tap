@@ -21,7 +21,10 @@ struct FeedSurface: Sendable {
     let side: Side?
     let start: Date?
 
-    init(_ state: TrackerState) {
+    let reminder: Date?
+
+    init(_ state: TrackerState, now: Date = .now) {
+        reminder = state.allowsWidgetDetails ? state.nextReminder(now: now) : nil
         if let active = state.active {
             running = true
             revision = active.revision

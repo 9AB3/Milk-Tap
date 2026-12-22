@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Compact | Last side and time since the first start, Left and Right | Current side and total time, Switch and Stop |
 | Left Panel | Last side, Left | Current side, Switch |
-| Right Panel | Time since the first start, Right | Total time, Stop |
+| Right Panel | Time since the first start, upcoming local reminder time when enabled and visible, Right | Total time, Stop |
 | Live Activity | Ends on stop or discard | Current side, session timer, both side totals, Switch and Stop |
 | Dynamic Island on supported phones | Ends with the activity | Letter for current side, timer when space permits. Hold to expand for totals and buttons |
 | Control Centre | Start controls enabled | Switch and Stop enabled |
