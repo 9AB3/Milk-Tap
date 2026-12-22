@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct HomeView: View {
     @ObservedObject var model: TrackerModel
@@ -6,6 +7,8 @@ struct HomeView: View {
     @State private var lastChange: HistoryChange?
     @State private var feedbackTrigger = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let feeds = model.state.feeds
@@ -15,9 +18,11 @@ struct HomeView: View {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         FeedSummary(model: model, last: feeds.first)
                             .id("summary")
+                        SyncNotice(model: model)
                         historyHeader
                         HistoryList(feeds: feeds) { feed in
-                            editor = EditorRequest(original: feed, mutation: model.state.mutationID(for: feed.id))
+                            editor = EditorRequest(original: feed, mutation: model.state.mutationID(for: feed.id),
+                                                   binding: model.state.binding)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -62,9 +67,18 @@ struct HomeView: View {
                 save(result, request: request)
             }
         }
-        .onChange(of: model.state.accountID) {
+        .onChange(of: model.state.binding) {
             lastChange = nil
             editor = nil
+        }
+        .onChange(of: model.state.contentRevision) {
+            if lastChange?.revision != model.state.contentRevision { lastChange = nil }
+        }
+        .task(id: lastChange?.revision) {
+            guard let change = lastChange else { return }
+            do { try await Task.sleep(until: change.deadline, clock: .continuous) }
+            catch { return }
+            if lastChange?.revision == change.revision { lastChange = nil }
         }
     }
 
@@ -76,7 +90,7 @@ struct HomeView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Button {
-                editor = EditorRequest(original: nil, mutation: nil)
+                editor = EditorRequest(original: nil, mutation: nil, binding: model.state.binding)
             } label: {
                 Label("Add feed", systemImage: "plus")
                     .font(.subheadline.weight(.semibold))
@@ -90,7 +104,7 @@ struct HomeView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
-            if let lastChange {
+            if let lastChange, lastChange.isValid(in: model.state) {
                 undoBanner(lastChange)
             }
             HStack(spacing: 12) {
@@ -122,8 +136,7 @@ struct HomeView: View {
             feedbackTrigger.toggle()
             lastChange = nil
             if case .stop = action, let previous {
-                lastChange = HistoryChange(id: previous.id, mutation: model.state.mutationID(for: previous.id),
-                                           before: nil, deleted: false)
+                remember(previous.id, before: nil, deleted: false)
             }
         } label: {
             ViewThatFits(in: .horizontal) {
@@ -151,7 +164,7 @@ struct HomeView: View {
             Spacer(minLength: 4)
             Button("Undo") {
                 // A sync from another phone may have changed this feed since the save.
-                guard model.state.mutationID(for: change.id) == change.mutation else {
+                guard change.isValid(in: model.state) else {
                     lastChange = nil
                     model.errorMessage = "This feed changed. Review the latest version in history."
                     return
@@ -175,9 +188,15 @@ struct HomeView: View {
         .background(Color.milkTint, in: RoundedRectangle(cornerRadius: 16))
     }
 
+    private func remember(_ id: UUID, before: Feed?, deleted: Bool) {
+        let extended = voiceOver || typeSize.isAccessibilitySize || UIAccessibility.isSwitchControlRunning
+        lastChange = HistoryChange(id: id, state: model.state, before: before, deleted: deleted,
+                                   extended: extended)
+    }
+
     private func save(_ feed: Feed?, request: EditorRequest) -> String? {
         guard let id = request.original?.id ?? feed?.id else { return "Select a feed." }
-        guard model.state.mutationID(for: id) == request.mutation else {
+        guard model.state.binding == request.binding, model.state.mutationID(for: id) == request.mutation else {
             return "This feed changed. Close the editor and check the latest version in history."
         }
         guard model.perform(feed.map(TrackerAction.save) ?? .delete(id)) else {
@@ -185,8 +204,7 @@ struct HomeView: View {
             model.errorMessage = nil
             return error ?? "Unable to save this change. Try again."
         }
-        lastChange = HistoryChange(id: id, mutation: model.state.mutationID(for: id),
-                                   before: request.original, deleted: feed == nil)
+        remember(id, before: request.original, deleted: feed == nil)
         feedbackTrigger.toggle()
         return nil
     }
@@ -196,13 +214,33 @@ private struct EditorRequest: Identifiable {
     let id = UUID()
     let original: Feed?
     let mutation: UUID?
+    let binding: SyncBinding?
 }
 
-private struct HistoryChange {
+struct HistoryChange {
     let id: UUID
     let mutation: UUID?
     let before: Feed?
     let deleted: Bool
+    let revision: UUID
+    let deadline: ContinuousClock.Instant
+    let binding: SyncBinding?
+
+    init(id: UUID, state: TrackerState, before: Feed?, deleted: Bool, extended: Bool,
+         now: ContinuousClock.Instant = .now) {
+        self.id = id
+        self.mutation = state.mutationID(for: id)
+        self.before = before
+        self.deleted = deleted
+        self.revision = state.contentRevision
+        self.binding = state.binding
+        self.deadline = now.advanced(by: .seconds(extended ? 20 : 7))
+    }
+
+    func isValid(in state: TrackerState, now: ContinuousClock.Instant = .now) -> Bool {
+        now < deadline && state.binding == binding && revision == state.contentRevision &&
+        mutation != nil && state.mutationID(for: id) == mutation
+    }
 
     var message: String {
         if deleted { return "Feed deleted" }

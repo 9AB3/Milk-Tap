@@ -29,6 +29,35 @@ extension Side {
 }
 
 enum FeedFormat {
+    static func sinceStart(_ feed: Feed, now: Date) -> String {
+        let elapsed = Int(feed.elapsed(sinceStartAt: now))
+        if elapsed < 60 { return "Less than a minute ago" }
+        let rounded = Duration.seconds(elapsed / 60 * 60)
+        let value = rounded.formatted(.units(
+            allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2
+        ))
+        return "\(value) ago"
+    }
+
+    static func timer(_ seconds: TimeInterval) -> String {
+        let interval = Duration.seconds(max(0, Int(seconds)))
+        return interval.formatted(.time(pattern: seconds >= 3_600
+            ? .hourMinuteSecond : .minuteSecond(padMinuteToLength: 2)))
+    }
+
+    static func reminder(_ due: Date, now: Date, shortToday: Bool = false) -> String {
+        let calendar = Calendar.current
+        let date = due.notificationInstant
+        if calendar.isDate(date, inSameDayAs: now) {
+            return shortToday ? time(date) : "Today at \(time(date))"
+        }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now),
+           calendar.isDate(date, inSameDayAs: tomorrow) {
+            return "Tomorrow at \(time(date))"
+        }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
     static func duration(_ seconds: TimeInterval, spoken: Bool = false) -> String {
         if seconds < 1 { return spoken ? "less than a second" : "<1 sec" }
         return Duration.seconds(Int(seconds)).formatted(.units(

@@ -7,10 +7,13 @@ struct FeedSummary: View {
     @State private var discardRevision: UUID?
 
     var body: some View {
-        TimelineView(.everyMinute) { timeline in
+        // The timeline only invalidates the text. Re-read the clock instead of
+        // rounding an immediately completed feed down to the previous minute.
+        TimelineView(.periodic(from: min(last?.start ?? .now, .now), by: 60)) { _ in
+            let now = Date()
             VStack(alignment: .leading, spacing: 0) {
-                status(now: timeline.date)
-                reminder(now: timeline.date)
+                status(now: now)
+                reminder(now: now)
             }
         }
         .background(LinearGradient(
@@ -25,13 +28,16 @@ struct FeedSummary: View {
     private func status(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             if let active = model.state.active {
-                activeStatus(active)
+                activeStatus(active, now: now)
             } else if let last {
-                Text("Last feed ended on the \(last.lastSide.rawValue)")
+                Text("Last feed · \(last.lastSide.displayName)")
                     .font(.headline)
-                Text(since(last.end, now: now))
+                    .accessibilityLabel("Last side used, \(last.lastSide.displayName)")
+                Text(FeedFormat.sinceStart(last, now: now))
                     .font(.system(.largeTitle, design: .serif, weight: .medium))
-                Text("\(FeedFormat.duration(last.duration)) · Ended at \(FeedFormat.time(last.end))")
+                    .accessibilityLabel("Last feed started \(FeedFormat.sinceStart(last, now: now))")
+                    .accessibilityIdentifier("summary.sinceStart")
+                Text("Started at \(FeedFormat.time(last.start)) · \(FeedFormat.duration(last.duration)) feed")
                     .font(.subheadline)
             } else {
                 Text("Ready to feed")
@@ -49,7 +55,7 @@ struct FeedSummary: View {
     }
 
     @ViewBuilder
-    private func activeStatus(_ active: ActiveFeed) -> some View {
+    private func activeStatus(_ active: ActiveFeed, now: Date) -> some View {
         HStack {
             Text("Feeding on the \(active.side.rawValue)")
                 .font(.headline)
@@ -73,16 +79,49 @@ struct FeedSummary: View {
                 Button("Keep feeding", role: .cancel) {}
             }
         }
-        Text(active.start, style: .timer)
+        timer(from: active.start)
             .font(.system(.largeTitle, design: .rounded, weight: .semibold))
             .monospacedDigit()
             .accessibilityLabel("Total feeding time")
-            .accessibilityValue(Text(active.start, style: .timer))
+            .accessibilityValue(timer(from: active.start))
+            .accessibilityIdentifier("summary.total")
         Text("Started at \(FeedFormat.time(active.start))")
             .font(.subheadline)
         if !active.segments.isEmpty {
-            Text("\(active.side.displayName) since \(FeedFormat.time(active.sideStart))")
-                .font(.subheadline)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 26) { sideTimers(active, now: now) }.fixedSize()
+                VStack(alignment: .leading, spacing: 6) { sideTimers(active, now: now) }
+            }
+            .font(.subheadline.weight(.medium))
+        }
+        if model.state.settings.liveActivities && model.state.allowsActiveDetails &&
+            FeedActivities.areEnabled && !FeedActivities.isVisible(for: active.id) {
+            Button("Show Live Activity", systemImage: "waveform.path.ecg.rectangle") {
+                model.enableLiveActivity()
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("summary.showActivity")
+        }
+    }
+
+    private func timer(from start: Date) -> Text {
+        Text(timerInterval: start...max(start, .distantFuture), countsDown: false)
+    }
+
+    private func sideTimers(_ active: ActiveFeed, now: Date) -> some View {
+        ForEach(Side.allCases, id: \.self) { side in
+            HStack(spacing: 6) {
+                Text(side.displayName)
+                if side == active.side {
+                    timer(from: active.timerStart(on: side))
+                } else {
+                    Text(FeedFormat.timer(active.duration(on: side, at: now)))
+                }
+            }
+            .monospacedDigit()
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("summary.\(side.rawValue)")
         }
     }
 
@@ -145,16 +184,8 @@ struct FeedSummary: View {
         guard model.state.settings.remindersEnabled else { return "Off" }
         guard model.state.active == nil else { return "After this feed" }
         guard last != nil else { return "After first feed" }
-        guard let next = model.state.nextReminder(now: now)?.notificationInstant else { return "None scheduled" }
-        let sameDay = Calendar.current.isDate(next, inSameDayAs: now)
-        return next.formatted(date: sameDay ? .omitted : .abbreviated, time: .standard)
-    }
-
-    private func since(_ date: Date, now: Date) -> String {
-        let minutes = Int(now.timeIntervalSince(date) / 60)
-        if minutes < 1 { return "Just now" }
-        if minutes < 1_440 { return "\(FeedFormat.duration(TimeInterval(minutes * 60))) ago" }
-        return FeedFormat.day(date)
+        guard let next = model.state.nextReminder(now: now) else { return "None scheduled" }
+        return FeedFormat.reminder(next, now: now, shortToday: true)
     }
 }
 

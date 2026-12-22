@@ -26,14 +26,19 @@ struct HistoryList: View {
             .background(Color.milkSurface, in: RoundedRectangle(cornerRadius: 22))
         } else {
             let calendar = Calendar.current
-            let days = Dictionary(grouping: feeds) { calendar.startOfDay(for: $0.start) }
+            // The prior start can be in another day. Pair the chronological
+            // neighbours before grouping rather than comparing within a section.
+            let rows = feeds.indices.map { index in
+                HistoryItem(feed: feeds[index], previous: index + 1 < feeds.count ? feeds[index + 1] : nil)
+            }
+            let days = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.feed.start) }
             ForEach(days.keys.sorted(by: >), id: \.self) { day in
                 Section {
-                    ForEach(days[day] ?? []) { feed in
-                        Button { edit(feed) } label: { HistoryRow(feed: feed) }
+                    ForEach(days[day] ?? []) { item in
+                        Button { edit(item.feed) } label: { HistoryRow(feed: item.feed, interval: item.interval) }
                             .buttonStyle(.plain)
                             .accessibilityHint("Edit this feed")
-                            .accessibilityIdentifier("feed.edit.\(feed.id.uuidString)")
+                            .accessibilityIdentifier("feed.edit.\(item.id.uuidString)")
                     }
                 } header: {
                     Text(FeedFormat.day(day))
@@ -47,8 +52,16 @@ struct HistoryList: View {
     }
 }
 
+private struct HistoryItem: Identifiable {
+    let feed: Feed
+    let previous: Feed?
+    var id: UUID { feed.id }
+    var interval: TimeInterval? { previous.map { feed.interval(since: $0) } }
+}
+
 private struct HistoryRow: View {
     let feed: Feed
+    let interval: TimeInterval?
 
     var body: some View {
         HStack(spacing: 12) {
@@ -73,6 +86,11 @@ private struct HistoryRow: View {
                 }
                 .font(.subheadline)
                 .foregroundStyle(Color.milkSecondary)
+                if let interval {
+                    Text("\(FeedFormat.duration(interval)) since previous start")
+                        .font(.caption)
+                        .foregroundStyle(Color.milkSecondary)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Image(systemName: "chevron.right")
@@ -112,10 +130,14 @@ private struct HistoryRow: View {
             let amount = feed.duration(on: side)
             return amount > 0 ? "\(side.displayName) \(FeedFormat.duration(amount, spoken: true))" : nil
         }
-        return [
+        var phrases = [
             "Started at \(FeedFormat.time(feed.start))",
             "Ended at \(FeedFormat.time(feed.end))",
             "Total \(FeedFormat.duration(feed.duration, spoken: true))"
-        ].joined(separator: ". ") + ". " + sides.joined(separator: ". ")
+        ] + sides
+        if let interval {
+            phrases.append("\(FeedFormat.duration(interval, spoken: true)) since previous start")
+        }
+        return phrases.joined(separator: ". ")
     }
 }

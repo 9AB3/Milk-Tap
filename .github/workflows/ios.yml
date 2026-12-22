@@ -2,9 +2,9 @@ name: iPhone
 on:
   push:
     branches: [main]
-    paths: ['ios/**', 'scripts/test-ios.sh', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'scripts/test-ios.sh', 'codemagic.yaml', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['ios/**', 'scripts/test-ios.sh', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'scripts/test-ios.sh', 'codemagic.yaml', '.github/workflows/ios.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,13 @@ jobs:
         run: |
           xcodebuild -quiet -project ios/MilkTap.xcodeproj -scheme MilkTap \
             -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+      - name: Compile fictional CloudKit configuration without signing or launching
+        run: |
+          xcodebuild -quiet -project ios/MilkTap.xcodeproj -scheme MilkTap \
+            -configuration Debug -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
+            MILK_TAP_DEBUG_FLAGS=MILKTAP_CLOUD_LAB \
+            MILK_TAP_DEBUG_ENTITLEMENTS=Config/App/CloudLab.entitlements \
+            MILK_TAP_DEBUG_PLIST=Config/App/CloudLab-Info.plist build
       - name: Run app and UI tests in Simulator
         run: scripts/test-ios.sh
       - uses: actions/upload-artifact@v6
