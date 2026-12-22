@@ -175,7 +175,8 @@ struct SampleSharingView: View {
         Section {
             Toggle("Preview a reminder", isOn: preference(\.remindersEnabled))
             if state.settings.remindersEnabled {
-                Stepper("Every \(state.settings.intervalMinutes / 60) hours",
+                let hours = state.settings.intervalMinutes / 60
+                Stepper(hours == 1 ? "Every hour" : "Every \(hours) hours",
                         value: preference(\.intervalMinutes), in: 60...1440, step: 60)
                 Picker("Count from", selection: preference(\.anchor)) {
                     Text("Feed start").tag(ReminderAnchor.start)

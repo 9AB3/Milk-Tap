@@ -194,7 +194,7 @@ struct SharingRows: View {
                         Button("Enable test sync") { cloud.enable(snapshot: model.state) }
                     } message: {
                         Text(sample
-                             ? "Only generated sample feeds and test actions go to iCloud. A partner already connected there can read and change them. Personal feeds stay private."
+                             ? "Apple stores existing and future generated examples and test step times. A connected partner can see, edit and delete samples. Personal feeds stay private."
                              : "Any partner already connected there can read and change these feeds. Only use fictional feeds.")
                     }
             } else {
@@ -310,10 +310,10 @@ private struct JoinReview: View {
                 if let name = metadata?.ownerIdentity.nameComponents {
                     Text("From \(PersonNameComponentsFormatter.localizedString(from: name, style: .default))")
                 }
-                Text("Both parents can see, edit and delete all shared examples, including earlier feeds, sides, times and test timers. The owner keeps them when you leave.")
+                Text("Both parents can see, edit and delete all shared examples, including earlier samples, sides, times and test timers. The owner keeps them when you leave.")
                 Text("Joining enables sync and resumes unsent work from this same share. Each phone keeps its own reminder and display preferences.")
                 if model.state.isSample {
-                    Text("Only generated examples are shared. Your personal history stays on this iPhone. Any existing local samples are set aside until you leave.")
+                    Text("Apple stores generated examples and the start time of each active test step. Your personal history stays on this iPhone. Local samples are set aside until you leave.")
                 }
             }
             if model.state.active != nil && model.state.binding?.shared != true {

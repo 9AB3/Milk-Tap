@@ -137,7 +137,9 @@ struct SettingsView: View {
         } header: {
             Text("iCloud and data")
         } footer: {
-            Text("An export is a separate encrypted copy of completed feeds. It excludes the partner sharing exercise.")
+            Text(SharedTracker.isCloudLab
+                 ? "An export includes completed fictional feeds. Only import fictional data here."
+                 : "An export is a separate encrypted copy of completed feeds. It excludes the partner sharing exercise.")
         }
         .listRowBackground(Color.milkSurface)
     }

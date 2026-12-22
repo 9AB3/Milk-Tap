@@ -109,7 +109,9 @@ struct ArchiveTransfer: View {
                 if !confirmation.isEmpty && confirmation != password {
                     Text("The passphrases don’t match.").foregroundStyle(Color.milkRose)
                 }
-                Text("The file contains sensitive times and sides from every completed feed, including shared feeds. Get your partner’s permission first.")
+                Text(SharedTracker.isCloudLab
+                     ? "The file includes completed shared test feeds. Get your partner’s permission first."
+                     : "This file contains times and sides from completed personal feeds. It excludes partner samples and active timers.")
                 Text("Choose On My iPhone or secure local storage. Keep health information out of iCloud Drive.")
             }
         }
