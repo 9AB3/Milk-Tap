@@ -70,7 +70,7 @@ private func feedControl(_ command: FeedCommand, icon: String) -> some ControlWi
 
 private extension FeedCommand {
     func controlLabel(_ current: FeedSurface) -> String {
-        guard current.lab == SharedTracker.isCloudLab else { return "Open Milk Tap" }
+        guard current.available, current.lab == SharedTracker.isCloudLab else { return "Open Milk Tap" }
         switch self {
         case .left: return "Start Left"
         case .right: return "Start Right"

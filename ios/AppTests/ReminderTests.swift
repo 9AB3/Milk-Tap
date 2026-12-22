@@ -72,6 +72,58 @@ final class ReminderTests: XCTestCase {
         XCTAssertEqual(deliveries, [start.addingTimeInterval(10800), nil])
         XCTAssertEqual(try store.read().active?.side, .right)
     }
+
+    func testSharedUpdatesRespectLocalReminderAndCancelOnRevoke() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TrackerStore(fileURL: directory.appendingPathComponent("tracker.json"))
+        let owner = SyncBinding(accountID: "a", zoneName: SyncBinding.personalZone, ownerName: "a", shared: false)
+        let guest = SyncBinding(accountID: "b", zoneName: SyncBinding.personalZone, ownerName: "a", shared: true)
+        let delivery = RecordingDelivery()
+        let scheduler = ReminderScheduler(delivery: delivery)
+        let start = Date().addingTimeInterval(-7200)
+        let end = start.addingTimeInterval(1500)
+        var source = TrackerState()
+        try source.connect(owner, includeLocal: true)
+        try source.apply(.save(Feed(segments: [Segment(side: .left, start: start, end: end)])))
+        XCTAssertNil(source.nextReminder())
+        let received = try store.update {
+            try $0.connect(guest, includeLocal: false)
+            $0.choosePrivacy(true)
+            var options = $0.settings
+            options.remindersEnabled = true
+            options.intervalMinutes = 180
+            try $0.apply(.settings(options))
+            try $0.merge(source.pendingChanges, for: guest)
+        }
+        try await scheduler.reconcile(store)
+        XCTAssertEqual(FeedSurface(received).reminder, start.addingTimeInterval(10800))
+        let changed = try store.update {
+            var options = $0.settings
+            options.anchor = .end
+            try $0.apply(.settings(options))
+        }
+        try await scheduler.reconcile(store)
+        XCTAssertEqual(FeedSurface(changed).start, start)
+        XCTAssertEqual(FeedSurface(changed).reminder, end.addingTimeInterval(10800))
+
+        try source.apply(.start(.right), now: start.addingTimeInterval(7100))
+        try store.update { try $0.merge(source.pendingChanges, for: guest) }
+        try await scheduler.reconcile(store)
+        try source.apply(.discard(XCTUnwrap(source.active?.revision)))
+        try store.update { try $0.merge(source.pendingChanges, for: guest) }
+        try await scheduler.reconcile(store)
+        try store.update { $0.disconnect() }
+        try await scheduler.reconcile(store)
+        let calls = await delivery.dates
+        XCTAssertEqual(calls, [start.addingTimeInterval(10800), end.addingTimeInterval(10800),
+                               nil, end.addingTimeInterval(10800), nil])
+    }
+}
+
+private actor RecordingDelivery: ReminderDelivery {
+    private(set) var dates: [Date?] = []
+    func replace(with due: Date?) async throws { dates.append(due) }
 }
 
 private actor InterruptingDelivery: ReminderDelivery {

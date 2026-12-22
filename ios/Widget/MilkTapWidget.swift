@@ -9,10 +9,6 @@ struct MilkTapWidgets: WidgetBundle {
         LeftPanel()
         RightPanel()
         FeedingActivityWidget()
-        #if MILKTAP_PRODUCTION_CLOUD
-        SampleWidget()
-        SampleActivityWidget()
-        #endif
         if #available(iOS 18.0, *) {
             StartLeftControl()
             StartRightControl()
@@ -29,7 +25,16 @@ private struct FeedEntry: TimelineEntry {
 
 private struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> FeedEntry {
-        FeedEntry(date: .now, surface: FeedSurface(TrackerState()))
+        // The gallery never reads the App Group. Use a throwaway example
+        // whose revision cannot match the real tracker.
+        let now = Date()
+        let start = now.addingTimeInterval(-7200)
+        var preview = TrackerState()
+        try? preview.apply(.save(Feed(segments: [
+            Segment(side: .left, start: start, end: start.addingTimeInterval(600)),
+            Segment(side: .right, start: start.addingTimeInterval(600), end: start.addingTimeInterval(1500))
+        ])), now: now)
+        return FeedEntry(date: now, surface: FeedSurface(preview, now: now))
     }
 
     private func snapshot() -> FeedEntry {
@@ -46,7 +51,7 @@ private struct Provider: TimelineProvider {
         var entries = [entry]
         // Another device may be slightly ahead. Don't show a countdown to
         // a "last feed" until the local clock has caught up.
-        if let surface = entry.surface, !surface.running, let start = surface.start, start > entry.date {
+        if let surface = entry.surface, let start = surface.last?.start, start > entry.date {
             entries.append(FeedEntry(date: start, surface: surface))
         }
         if let surface = entry.surface, let reminder = surface.reminder, reminder > entry.date {
@@ -60,12 +65,25 @@ private struct Provider: TimelineProvider {
 struct MilkTapWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: SharedTracker.widgetKind, provider: Provider()) {
-            TrackerFace(entry: $0, panel: .compact)
+            MainFeedFace(entry: $0)
         }
         .configurationDisplayName("Milk Tap — Compact")
-        .description("Start, switch and stop a feed in one widget.")
-        .supportedFamilies([.accessoryRectangular])
+        .description("See time since the last start. Start, switch and stop on the Home or Lock Screen.")
+        .supportedFamilies([.accessoryRectangular, .systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
+    }
+}
+
+private struct MainFeedFace: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: FeedEntry
+
+    var body: some View {
+        if family == .accessoryRectangular {
+            TrackerFace(entry: entry, panel: .compact)
+        } else {
+            HomeFeedWidget(surface: entry.surface, date: entry.date, family: family)
+        }
     }
 }
 
@@ -101,7 +119,7 @@ private struct TrackerFace: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            if let surface = entry.surface, surface.lab == SharedTracker.isCloudLab {
+            if let surface = entry.surface, surface.available, surface.lab == SharedTracker.isCloudLab {
                 heading(surface)
                     .font(panel == .compact ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                     .padding(.horizontal, 4)

@@ -22,10 +22,19 @@ enum SharedTracker {
         #endif
     }
 
+    // The test harness can exercise the real disclosure and Cancel path.
+    // It cannot create a container, confirm consent or enable sync.
+    static var previewSharing: Bool {
+        #if DEBUG && targetEnvironment(simulator) && !MILKTAP_CLOUD_LAB
+        let env = ProcessInfo.processInfo.environment
+        return env["MILK_TAP_PARTNER_UI_TEST"] == "1" && UUID(uuidString: env["MILK_TAP_UI_TEST"] ?? "") != nil
+        #else
+        return false
+        #endif
+    }
+
     static var samplesAvailable: Bool {
-        #if MILKTAP_PRODUCTION_CLOUD
-        true
-        #elseif DEBUG && targetEnvironment(simulator) && !MILKTAP_CLOUD_LAB
+        #if DEBUG && targetEnvironment(simulator) && !MILKTAP_CLOUD_LAB
         // The UI test only opens a temporary sample store. It never changes
         // the transport selected by the signed build.
         simulationID != nil

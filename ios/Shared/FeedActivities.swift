@@ -13,8 +13,8 @@ struct FeedAttributes: ActivityAttributes, Sendable {
         let sideTimerStart: Date
         let otherSideSeconds: Int
 
-        init(_ active: ActiveFeed) {
-            revision = active.revision
+        init(_ active: ActiveFeed, revision: UUID) {
+            self.revision = revision
             side = active.side
             start = active.start
             sideTimerStart = active.timerStart(on: active.side)
@@ -101,8 +101,8 @@ actor FeedActivities {
     private func applyLatest(_ store: TrackerStore, starting requestedID: UUID?) async {
         let existing = await driver.existing()
         let enabled = await driver.enabled()
-        guard let state = try? store.read() else { return }
-        guard enabled, state.settings.liveActivities, state.allowsActiveDetails, let active = state.active else {
+        guard enabled, let state = try? store.read(), !state.isSample,
+              state.settings.liveActivities, state.allowsActiveDetails, let active = state.active else {
             for activity in existing { await driver.end(activity.id) }
             return
         }
@@ -117,7 +117,7 @@ actor FeedActivities {
             }
         }
 
-        let content = FeedAttributes.ContentState(active)
+        let content = FeedAttributes.ContentState(active, revision: state.contentRevision)
         if let kept {
             if kept.state != content { await driver.update(kept.id, state: content) }
         } else if requestedID == active.id {

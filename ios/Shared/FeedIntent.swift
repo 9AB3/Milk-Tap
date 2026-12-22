@@ -12,50 +12,52 @@ enum FeedCommand: String, AppEnum {
     var startsFeed: Bool { self == .left || self == .right }
 }
 
-/// Shared projection for the compact widget, both panels and Control Centre.
-/// Private timestamps and sides never enter a timeline when hidden.
+/// Only displayable values enter the timeline. A shared history without local
+/// permission must not even expose the presence of an active feed.
 struct FeedSurface: Sendable {
-    let lab = SharedTracker.isCloudLab
-    private let personal: Bool
-    let running: Bool
-    let revision: UUID
-    let side: Side?
-    let start: Date?
+    struct Completed: Equatable, Sendable {
+        let side: Side
+        let start: Date
+        let duration: TimeInterval
+        let left: TimeInterval
+        let right: TimeInterval
 
+        init(_ feed: Feed) {
+            side = feed.lastSide
+            start = feed.start
+            duration = feed.duration
+            left = feed.duration(on: .left)
+            right = feed.duration(on: .right)
+        }
+    }
+
+    let lab = SharedTracker.isCloudLab
+    let available: Bool
+    let revision: UUID
+    let current: FeedAttributes.ContentState?
+    let last: Completed?
     let reminder: Date?
 
+    var running: Bool { current != nil }
+    var side: Side? { current?.side ?? last?.side }
+    var start: Date? { current?.start ?? last?.start }
+
     init(_ state: TrackerState, now: Date = .now) {
-        personal = !state.isSample
-        guard personal else {
-            // An incorrectly routed sample must not appear in any ordinary
-            // widget or Control Centre button, even as an active/idle hint.
-            running = false
-            revision = UUID()
-            side = nil
-            start = nil
-            reminder = nil
-            return
-        }
-        reminder = state.allowsWidgetDetails ? state.nextReminder(now: now) : nil
-        if let active = state.active {
-            running = true
-            revision = active.revision
-            side = state.allowsActiveDetails ? active.side : nil
-            start = state.allowsActiveDetails ? active.start : nil
-        } else {
-            running = false
-            revision = state.contentRevision
-            let last = state.allowsWidgetDetails ? state.feeds.first : nil
-            side = last?.lastSide
-            start = last?.start
-        }
+        available = !state.isSample && state.allowsActiveDetails
+        revision = available ? state.contentRevision : UUID()
+        current = available ? state.active.map {
+            FeedAttributes.ContentState($0, revision: state.contentRevision)
+        } : nil
+        let showLast = available && state.allowsWidgetDetails
+        last = showLast ? state.feeds.first.map(Completed.init) : nil
+        reminder = showLast ? state.nextReminder(now: now) : nil
     }
 
     var leftButton: FeedCommand { running ? .change : .left }
     var rightButton: FeedCommand { running ? .stop : .right }
 
     func allows(_ command: FeedCommand) -> Bool {
-        personal && lab == SharedTracker.isCloudLab && command.startsFeed != running
+        available && lab == SharedTracker.isCloudLab && command.startsFeed != running
     }
 
     func intent(_ command: FeedCommand) -> FeedIntent {
@@ -74,13 +76,16 @@ struct FeedIntent: LiveActivityIntent {
     @Parameter(title: "Control") var command: FeedCommand
     @Parameter(title: "Feed revision") var revision: String?
     @Parameter(title: "Fictional data") var lab: Bool?
+    @Parameter(title: "Live Activity") var fromActivity: Bool?
 
     init() {}
 
-    init(_ command: FeedCommand, revision: UUID, lab: Bool = SharedTracker.isCloudLab) {
+    init(_ command: FeedCommand, revision: UUID, lab: Bool = SharedTracker.isCloudLab,
+         fromActivity: Bool = false) {
         self.command = command
         self.revision = revision.uuidString
         self.lab = lab
+        self.fromActivity = fromActivity
     }
 
     func perform() async throws -> some IntentResult {
@@ -88,7 +93,12 @@ struct FeedIntent: LiveActivityIntent {
         let committed = try apply(to: store, at: Date())
         // Even a stale control should request a fresh projection for its next tap.
         SharedTracker.refreshWidget()
-        guard let committed else { return .result() }
+        guard let committed else {
+            #if MILKTAP_APP
+            await FeedActivities.shared.reconcile(store)
+            #endif
+            return .result()
+        }
 
         #if MILKTAP_APP
         let startedID = command.startsFeed ? committed.active?.id : nil
@@ -109,15 +119,18 @@ struct FeedIntent: LiveActivityIntent {
         guard !store.samples else { return nil }
         var changed = false
         let result = try store.update { state in
-            // Compare under the same cross-process lock as the mutation. The
-            // idle revision also changes after a complete start/stop cycle.
-            guard lab == SharedTracker.isCloudLab, let revision else { return }
+            // Check the *local history* revision under the file lock. Cloud
+            // timers can retain their own ID and revision across a rejoin.
+            guard lab == SharedTracker.isCloudLab, !state.isSample, state.allowsActiveDetails,
+                  revision == state.contentRevision.uuidString,
+                  fromActivity != true || (state.settings.liveActivities && !command.startsFeed)
+            else { return }
             switch command {
             case .left, .right:
-                guard state.active == nil, revision == state.contentRevision.uuidString else { return }
+                guard state.active == nil else { return }
                 try state.apply(.start(command == .left ? .left : .right), now: timestamp)
             case .change, .stop:
-                guard let current = state.active?.revision, current.uuidString == revision else { return }
+                guard let current = state.active?.revision else { return }
                 try state.apply(command == .stop ? .stop(current) : .switchSide(current), now: timestamp)
             }
             changed = true

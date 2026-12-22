@@ -32,12 +32,11 @@ final class FeedIntentTests: XCTestCase {
         XCTAssertNil(try change.apply(to: store, at: start.addingTimeInterval(481)))
         XCTAssertNil(try stopOnLeft.apply(to: store, at: start.addingTimeInterval(482)))
 
-        let active = try XCTUnwrap(store.read().active)
-        let live = FeedAttributes.ContentState(active)
+        let live = try XCTUnwrap(FeedSurface(store.read()).current)
         XCTAssertEqual(live.start, start)
         XCTAssertEqual(live.side, .right)
         XCTAssertEqual(live.otherSideSeconds, 480)
-        let stop = FeedIntent(.stop, revision: live.revision)
+        let stop = FeedIntent(.stop, revision: live.revision, fromActivity: true)
         XCTAssertNotNil(try stop.apply(to: store, at: start.addingTimeInterval(900)))
         XCTAssertNil(try stop.apply(to: store, at: start.addingTimeInterval(901)))
         // A delayed start from *before* the completed session must be inert.
@@ -52,6 +51,9 @@ final class FeedIntentTests: XCTestCase {
         let compact = FeedSurface(state)
         XCTAssertEqual(compact.start, start)
         XCTAssertEqual(compact.side, .right)
+        XCTAssertEqual(compact.last?.duration, 900)
+        XCTAssertEqual(compact.last?.left, 480)
+        XCTAssertEqual(compact.last?.right, 420)
         XCTAssertFalse(compact.running)
     }
 
@@ -95,15 +97,20 @@ final class FeedIntentTests: XCTestCase {
     func testCrossDeviceWidgetCommandsRefreshBothPanelsAndPreservePrivacy() throws {
         let owner = store
         let partner = TrackerStore(fileURL: directory.appendingPathComponent("partner.json"))
-        let personal = SyncBinding(accountID: "a", zoneName: "feeds", ownerName: "a", shared: false)
-        let invitation = SyncBinding(accountID: "b", zoneName: "feeds", ownerName: "a", shared: true)
+        let personal = SyncBinding(accountID: "a", zoneName: SyncBinding.personalZone, ownerName: "a", shared: false)
+        let invitation = SyncBinding(accountID: "b", zoneName: SyncBinding.personalZone, ownerName: "a", shared: true)
         try owner.update { try $0.connect(personal, includeLocal: true) }
         try partner.update { try $0.connect(invitation, includeLocal: false) }
+        XCTAssertFalse(FeedSurface(try owner.read()).available)
+        try owner.update { $0.choosePrivacy(true) }
         let startButton = FeedSurface(try owner.read()).intent(.left)
         try startButton.apply(to: owner, at: start)
         let started = try owner.read().pendingChanges
         try partner.update { try $0.merge(started, for: invitation) }
         let hidden = FeedSurface(try partner.read())
+        XCTAssertFalse(hidden.available)
+        XCTAssertFalse(hidden.running)
+        XCTAssertFalse(hidden.allows(.stop))
         XCTAssertNil(hidden.start)
         XCTAssertNil(hidden.side)
         try partner.update { $0.choosePrivacy(true) }

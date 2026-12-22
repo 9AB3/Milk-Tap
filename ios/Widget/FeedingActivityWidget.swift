@@ -133,8 +133,8 @@ private struct TotalClock: View {
     }
 }
 
-private struct SideTotals: View {
-    let state: LiveState
+struct SideTotals: View {
+    let state: FeedAttributes.ContentState
 
     var body: some View {
         HStack(spacing: 16) {
@@ -175,7 +175,7 @@ private struct FeedActions: View {
     }
 
     private func button(_ command: FeedCommand, icon: String, tint: Color) -> some View {
-        Button(intent: FeedIntent(command, revision: state.revision)) {
+        Button(intent: FeedIntent(command, revision: state.revision, fromActivity: true)) {
             Label(command.buttonTitle, systemImage: icon)
                 .font(.headline)
                 .lineLimit(1)

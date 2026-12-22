@@ -97,14 +97,55 @@ final class FeedActivityTests: XCTestCase {
         let driver = RecordingActivities()
         let manager = FeedActivities(driver: driver)
         let feed = try begin()
+        let revision = try store.read().contentRevision
         await driver.begin(FeedAttributes(feedID: feed.id, lab: !SharedTracker.isCloudLab),
-                           state: FeedAttributes.ContentState(feed))
+                           state: FeedAttributes.ContentState(feed, revision: revision))
         await manager.reconcile(store)
         let foreign = await driver.existing()
         XCTAssertTrue(foreign.isEmpty)
         await manager.reconcile(store, starting: feed.id)
         let current = await driver.existing()
         XCTAssertEqual(current.first?.attributes.lab, SharedTracker.isCloudLab)
+    }
+
+    func testJoiningAndRevocationRequireLocalPermissionAndDismissRemoteTimer() async throws {
+        let driver = RecordingActivities()
+        let manager = FeedActivities(driver: driver)
+        let source = SyncBinding(accountID: "owner", zoneName: SyncBinding.personalZone,
+                                 ownerName: "owner", shared: false)
+        let guest = SyncBinding(accountID: "guest", zoneName: SyncBinding.personalZone,
+                                ownerName: "owner", shared: true)
+        var remote = TrackerState()
+        try remote.connect(source, includeLocal: true)
+        try remote.apply(.start(.left), now: start)
+        let feed = try XCTUnwrap(remote.active)
+        try store.update {
+            try $0.connect(guest, includeLocal: false)
+            try $0.merge(remote.pendingChanges, for: guest)
+        }
+        await manager.reconcile(store, starting: feed.id)
+        let denied = await driver.existing()
+        XCTAssertTrue(denied.isEmpty)
+
+        try store.update { $0.choosePrivacy(true) }
+        await manager.reconcile(store)
+        let beforeRequest = await driver.existing()
+        XCTAssertTrue(beforeRequest.isEmpty)
+        await manager.reconcile(store, starting: feed.id)
+        let running = await driver.existing()
+        XCTAssertEqual(running.first?.state.start, start)
+        try remote.apply(.switchSide(feed.revision), now: start.addingTimeInterval(600))
+        let switched = try store.update { try $0.merge(remote.pendingChanges, for: guest) }
+        await manager.reconcile(store)
+        let updated = await driver.existing()
+        XCTAssertEqual(updated.first?.id, running.first?.id)
+        XCTAssertEqual(updated.first?.state.revision, switched.contentRevision)
+        XCTAssertEqual(updated.first?.state.side, .right)
+        XCTAssertEqual(updated.first?.state.start, start)
+        try store.update { $0.disconnect() }
+        await manager.reconcile(store)
+        let ended = await driver.existing()
+        XCTAssertTrue(ended.isEmpty)
     }
 
     private func begin() throws -> ActiveFeed {

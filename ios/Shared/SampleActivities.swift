@@ -57,6 +57,12 @@ actor SampleActivities {
         Display.activities.filter { $0.activityState == .active || $0.activityState == .stale }
     }
 
+    /// Clean up Phase 2.1 cards on upgrade without opening the sample file.
+    static func endRetiredActivities() async {
+        guard !SharedTracker.samplesAvailable else { return }
+        for display in visible { await display.end(nil, dismissalPolicy: .immediate) }
+    }
+
     static func isVisible(for feedID: UUID) -> Bool {
         visible.contains { $0.attributes.feedID == feedID }
     }
