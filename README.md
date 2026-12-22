@@ -1,29 +1,30 @@
-# Milk Tap
+# Milk Tap for iPhone
 
-A native SwiftUI feeding tracker for iPhone on iOS 17 and later. The app, interactive Lock Screen widgets, Live Activities and Control Centre use one local history. Start on either side, switch as often as needed, and stop to save one feed. No account or network connection is required.
+Milk Tap tracks breastfeeding on iOS 17 and later. Tap Left or Right, switch sides as needed, then stop to save a single feed. The timer, history, edits, reminders and personal widgets work offline. Elapsed time always counts from the first start.
 
-**This branch keeps TestFlight offline.** The separate CloudKit development configuration accepts fictional testing only. Personal history is ineligible for upload pending clarification of [App Review Guideline 5.1.3(ii)](docs/Privacy.md). The original product brief is historical. This branch supersedes its account and infrastructure requirements.
+**Partner sharing in this beta uses generated samples only.** Two people with separate Apple Accounts can exercise a private iCloud handover using the new TestFlight build. The app keeps personal timers, history, reminders and imports on the original phone. Personal iCloud uploads remain disabled pending [Apple policy clarification](docs/Privacy.md).
 
-## Run and test
+## Start here
 
-Open [the Xcode project](ios/MilkTap.xcodeproj) on a Mac. Select **MilkTap** and an iPhone Simulator. Follow [Release](docs/Release.md) to sign a device build, upgrade an existing installation or run the manual internal TestFlight workflow.
+1. Check the [CloudKit schema](docs/CloudKit.md) in the existing container and deploy the reviewed changes to Production manually before testing sync.
+2. Follow the [signing and release guide](docs/Release.md) to refresh the host profile in Codemagic if needed and run **Milk Tap | TestFlight** on `feature/milk-tap-ios`.
+3. Use [the external TestFlight guide and draft review notes](docs/TestFlight.md) to request beta review and invite the partner. Update the existing installation in place.
+4. On the iPhones, open **Settings → Partner Sharing**. The TestFlight email installs the app. A separate private iCloud invitation connects the sample trackers. Run [checks A–F](docs/Verification.md), including the dedicated **Milk Tap — Sample** Lock Screen widget.
+
+Neither parent needs a development device, local Mac or Milk Tap account. The [original brief](Milk-Tap-Brief.md) is historical. The current app uses Apple services directly for the sample exercise. It has no separate login or backend.
+
+## Engineering
+
+- [Core](ios/Core) owns the timestamped segments, local transactions, existing file migration, generated exercise, persistent outbox and conflict handling. [Upgrade notes](docs/Upgrade.md) describe the storage boundaries.
+- [Shared](ios/Shared) and [Widget](ios/Widget) handle authenticated actions, widget timelines and activities. The host and extension use the same App Group. See [Lock Screen, Live Activity and Control Centre setup](docs/Surfaces.md).
+- [App](ios/App) provides the timer, history, [protected Files transfer](docs/Backup.md), preferences and sharing review. The [host CloudKit code](ios/App/Cloud) handles private invitations, account changes, push updates and zone exchange. The extension has no iCloud or push entitlement.
+
+Run from the repository root with a Swift toolchain and Python 3.
 
 ```sh
 swift test --package-path ios
+swift test --package-path ios -c release
 python3 -m unittest discover -s ios/scripts -v
-# On macOS with Xcode and an installed iOS 17+ simulator
-scripts/test-ios.sh
 ```
 
-The portable Swift package contains the same state, storage, timing, migration, import and reconciliation code as the targets. GitHub Actions also builds the unsigned Release app and extension, compiles the fictional configuration and exercises the app and UI in Simulator. No live Apple Account is used in CI.
-
-## Design
-
-- [Core](ios/Core) persists absolute timestamps and contiguous side segments. A switch changes the current segment and revision, preserving the original start. Elapsed time and gaps between feeds use start times. Each iPhone can schedule its own single local reminder from the start or the finish.
-- [Shared](ios/Shared) handles authenticated actions, local alerts, activity lifecycle and extension refresh. The App Group file is read under a separate cross-process lock. A widget tap validates the displayed revision inside the same transaction that saves the result.
-- [App](ios/App) presents the timer, history, editor, settings, protected Files transfer and conflict review. [Widgets](ios/Widget) include the original compact widget, optional paired panels, Live Activity and Dynamic Island. Four Control Centre actions are available from iOS 18.
-- [Cloud](ios/App/Cloud) contains the development-only transport, invitations and access checks. The lab uses a separate file, explicit consent and a private zone-wide share for one partner. See [CloudKit](docs/CloudKit.md) for setup, schema, safety boundaries and delivery limits.
-
-## Guides
-
-[Setup and TestFlight](docs/Release.md) · [Lock Screen and controls](docs/Surfaces.md) · [Export and restore](docs/Backup.md) · [Privacy](docs/Privacy.md) · [Upgrade and architecture](docs/Upgrade.md) · [Verification and two-phone tests](docs/Verification.md)
+For optional development, open [the Xcode project](ios/MilkTap.xcodeproj) and select **MilkTap** with an iPhone Simulator. Normal Debug is offline. Run `scripts/test-ios.sh` for hosted tests and UI tests. GitHub Actions also compiles an unsigned generic iPhone Release and the isolated lab. CI uses fictional fixtures and temporary stores, without signing credentials or live Apple Accounts. Signed distribution and physical-device testing are separate checks.

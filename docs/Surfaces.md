@@ -1,6 +1,8 @@
 # Lock Screen, Live Activities and Control Centre
 
-## Set up an iPhone
+**Use Milk Tap — Sample for a TestFlight handover.** The Compact widget, both panels, ordinary Live Activity and Control Centre always operate your personal tracker in TestFlight. They work offline. Accepting a partner invitation leaves them on your own history.
+
+## Set up personal controls
 
 1. Open Milk Tap once. In **Settings → Lock Screen**, choose whether to show the last feed and whether to allow Live Activities. Check the corresponding iPhone settings too. A new standalone installation shows the last feed by default. An upgrade with an ambiguous old preference hides it until you choose.
 2. Touch and hold the Lock Screen, authenticate, then tap **Customise → Lock Screen**. Tap the widget area below the clock. Search for **Milk Tap**.
@@ -19,15 +21,27 @@
 
 A 25-minute feed that just finished started 25 minutes ago. Changing the reminder anchor never changes this display. iOS formats the elapsed time and draws the timers from stored dates. The app does not send a cloud event per second.
 
-## Privacy and availability
+**Show last feed** hides or reveals the previous side and elapsed time. During a personal feed the current side and timer remain visible. Anyone nearby may see them. Remove the widgets and disable **Live Activities** if you want to keep a timer off this Lock Screen.
 
-The standalone **Show last feed** switch controls the previous feed. The current side and time appear during an active feed. When joining someone else’s history in the fictional sharing lab, opt in on this phone before displaying the shared side, times or Live Activity. Hidden details leave the basic start or switch and stop controls available. iOS may redact private fields, require unlocking, or disallow actions on the Lock Screen. Anyone able to see the controls may infer whether a feed is underway.
+Starting a personal feed requests a Live Activity if enabled. If it does not appear, open Milk Tap and tap **Show Live Activity** when available. The saved timer and widgets work independently of the activity.
 
-A start on this phone requests a Live Activity if enabled. If a partner started the feed, open the app and tap **Show Live Activity** when available. A received switch or stop updates an existing local activity. A silent CloudKit change alone cannot request a background start here. There is no Live Activity push service. iOS may decline, end or dismiss an activity. Reopening the app will not resurrect a dismissed activity without a local request. The ordinary widgets and the saved timer continue to work independently.
+## Try the sample widget on two iPhones
 
-Each control carries the revision of the screen that produced it. The action checks that revision again inside the App Group file lock. Old taps cannot stop a newer session or replay a completed start. Saving locally precedes the host app’s request to sync. Reloads of the two panels, Control Centre and the receiving phone are independent. If a button appears out of date, wait for the refresh or open the app. Background execution and delivery are scheduled by iOS. An offline phone can still alert until it receives the new state.
+1. On the two TestFlight installations, use separate Apple Accounts. In **Settings → Partner Sharing**, connect through **Invite Partner** and **Join Partner**. The [CloudKit guide](CloudKit.md) covers the private invitation. Only generated examples and test actions are eligible for sync.
+2. On **each** phone, choose **Open sample tracker → Test on this Lock Screen → Allow sample widget**. The switch is off by default and needs a connection to a sample history. Local practice alone does not enable it.
+3. In the Lock Screen picker, add **Milk Tap — Sample** below the clock. Look for **SAMPLE** before tapping. Without local permission or a connected history, the widget prompts you to open Milk Tap and offers no feed controls. There are no sample Control Centre buttons or paired panels.
+4. Start **Left** on A. Wait until B shows the active sample. To see an activity on either phone, enable **Sample Live Activities**, then tap **Show Sample Live Activity** in that phone’s sample tracker. The Lock Screen card and Dynamic Island are labelled **SAMPLE**. Expand the island for both side totals, **Switch** and **Stop**. A local or remote sample start never opens the activity automatically.
+5. Tap **Switch** on B. Wait for A to show Right, then tap **Stop** on A. A received switch updates an existing activity and a received stop or discard ends it. After sync, both widgets should show the last side and time since the original sample start.
 
-The fictional lab and the offline build keep separate files, button scopes and notification identifiers. Use dedicated test devices with fictional histories. A newly installed binary cannot retract an already displayed notification or force iOS to discard cached views before it runs. Dismiss test activities and turn off test reminders before switching builds. Launch the replacement build once to refresh the widgets and clear old activity and notification state. Keep real feeding data out of the lab.
+The sample clock starts each example at 02:00. The display ticks between steps. Each switch advances the scripted feed by 10 minutes and Stop adds 15 minutes, regardless of how long you waited. With one switch, the saved example ends at 02:25. At simulated 04:00 the elapsed label reads two hours. **Preview a reminder** with a three-hour interval shows 05:00 from **Feed start** or 05:25 from **Feed end**. Starting another sample clears the preview. Each phone chooses independently. These previews never schedule, cancel or replace an audible personal reminder.
+
+## Privacy, updates and delays
+
+Turning off **Allow sample widget** removes sample details and actions on the next widget refresh and ends the sample activity. Pausing sync leaves the local connection in place. To end partner access, use **Remove Partner** or **Leave Sharing**. The owner keeps the samples. The participant's phone hides shared data once it detects lost access. A phone that is offline or showing a cached view may still display old information. iOS may redact fields, require authentication, delay refreshes or decline an activity. Dismissing an activity leaves the timer running.
+
+The widget extension reads the App Group. The app handles CloudKit. Sample controls use a separate intent, revision and file from personal controls. Each tap checks the displayed revision under the local file lock. An old tap cannot stop a newer session already saved on this phone. Offline devices can still make conflicting changes before they receive each other’s updates. The app saves locally first, then requests sync for connected, enabled samples. If a button looks stale, open Milk Tap on both phones and check **Partner Sharing → Sync Now**. Resume paused sync first. Background notifications can be delayed and there is no Live Activity push service.
+
+The optional Debug lab uses its own fictional history, controls and notification scope. It is separate from the TestFlight exercise. Developers switching to or from the lab should dismiss activities, turn off reminders and launch the replacement build to refresh cached views. Keep personal data out of the lab.
 
 ## Physical validation checklist
 
@@ -39,7 +53,7 @@ Use fictional records. These checks require signed hardware. Record iOS version,
 - [ ] Repeat with rapid taps on both panels. Stop, start another feed and test a delayed action from the old screen. Confirm the current side, sequence and number of records.
 - [ ] On a phone with Dynamic Island, inspect compact and expanded forms, and minimal when another activity is present. Switch several times and compare both side totals. Dismiss the activity, relaunch, request it again, discard the feed and check that it ends. Repeat with Live Activities disabled.
 - [ ] On iOS 18 or later, find and add all four Control Centre controls. Check their enabled states, authentication, side switching and stop. Verify the same record through the app and both widget layouts.
-- [ ] In the signed fictional sharing lab only, use separate Apple Accounts. Start from phone A’s widget, wait for B, enable B’s activity locally and switch from B’s widget. Stop on A after it receives the switch. Record the time from each tap to each corresponding refresh. Repeat offline and reconnect. Verify each phone’s own reminder and privacy choices and check removal of shared details after revocation is detected.
-- [ ] Switch from the lab to the offline build using fictional test devices. Confirm no test feed, stale activity, reminder or delayed tap enters the other store. Test the reverse transition too.
+- [ ] In TestFlight, add **Milk Tap — Sample** before giving permission. Check the prompt on both phones, then allow only A. Confirm B has no sample details or controls until it opts in. Try the handover above, show B’s activity explicitly and record refresh delays. Repeat offline and reconnect.
+- [ ] Check **SAMPLE** in all activity layouts. Revoke permission mid-session and try a delayed tap. Confirm personal records, timers, controls and pending alerts are unchanged. Check that the participant loses shared details after revocation is detected.
 
 Apple references cover [interactive controls and authentication](https://developer.apple.com/documentation/widgetkit/adding-interactivity-to-widgets-and-live-activities), [Live Activity lifecycle and background limits](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities) and [Control Centre integration](https://developer.apple.com/documentation/widgetkit/creating-controls-to-perform-actions-across-the-system).

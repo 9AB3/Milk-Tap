@@ -1,53 +1,65 @@
-# From checkout to internal TestFlight
+# Milk Tap release guide
 
-The checked-in workflow is manual and offline. It does not create Apple resources or submit an app for review. The signed CloudKit lab has its own [development-only setup](CloudKit.md). Leave that configuration out of Codemagic.
+Use the existing manual Codemagic workflow to upload a new **Release** build to App Store Connect. Then follow [External TestFlight and reviewer notes](TestFlight.md) to arrange beta review, invite a tester and connect two iPhones.
 
-## Existing app identity
+**Only generated samples can sync through production CloudKit.** The ordinary tracker, history, imports, widgets and reminders stay local. Read [Privacy](Privacy.md) before making any sharing claim. The TestFlight process requires no local Mac, device registration, Developer Mode, development profile, direct IPA installation or Codemagic plan change.
 
-| Target | Bundle ID | Required offline capability |
+## Check the existing setup
+
+Use the **Spectatore Pty Ltd** Apple Developer organisation, its existing Milk Tap app record and the current Apple Distribution signing identity. Both targets must retain `group.com.spectatore.MilkTap` so an in-place update can read the installed history and widget settings.
+
+| Target | Bundle ID | App Store profile permissions |
 | --- | --- | --- |
-| MilkTap | `com.spectatore.MilkTap` | App Groups |
-| MilkTapWidget | `com.spectatore.MilkTap.Widget` | App Groups |
+| MilkTap | `com.spectatore.MilkTap` | App Groups, CloudKit with `iCloud.com.spectatore.MilkTap`, production push notifications |
+| MilkTapWidget | `com.spectatore.MilkTap.Widget` | App Groups. The host handles CloudKit and remote notifications. |
 
-Use the existing Apple team and **group.com.spectatore.MilkTap** on both identifiers. This preserves the installed app, widget and history. The host plist enables Live Activities. The extension provides the widgets and iOS 18 controls. Offline alerts use local notification permission. No online login or remote notification capability is required for the offline build.
+1. In [Codemagic](https://codemagic.io/apps), open the existing Milk Tap application connected to `9AB3/Milk-Tap`. Check the App Store Connect integration named **Codemagic** has App Manager access and can upload to the existing app record.
+2. Under **Code signing identities**, confirm the Apple Distribution certificate has its corresponding private key and matches both unexpired App Store profiles. The host profile has been regenerated in Apple Developer. **Fetch or upload that regenerated profile to Codemagic if its stored copy predates the capability changes.** Check for stale matches. Keep the existing widget profile if still valid. Codemagic matches both bundle identifiers from the app's prefix.
+3. If a check fails, compare the two profiles to the identifiers and capabilities in [Apple Developer](https://developer.apple.com/account/resources/identifiers/list). Correct the affected profile and refresh its copy in Codemagic. Preserve the App IDs, group, container and working certificates. Avoid revoking a key used by another release.
+4. In [App Store Connect](https://appstoreconnect.apple.com/apps), open **Apps → Milk Tap → TestFlight**. Check the next project build number exceeds the most recent upload for this marketing version. Review existing groups' automatic distribution settings before building if you want all assignments to be manual.
+5. Follow the [CloudKit schema checks](CloudKit.md) and manually review and deploy the intended schema before testing sharing or requesting beta review. The build can run independently of schema deployment. Signing checks cannot confirm whether production has the record types.
+6. Review the [privacy disclosures and App Privacy answers](Privacy.md). Before requesting review, supply a working public HTTPS privacy policy with support contact details. Set `MILK_TAP_PRIVACY_URL` in the reviewed Release configuration using the escaping shown in [Local.xcconfig.example](../ios/Config/Local.xcconfig.example). An ignored local file never reaches Codemagic. If the setting is empty, the in-app privacy notice remains available and the external link is hidden. Verify the link on the actual candidate.
 
-## Xcode and local checks
+## Run a reviewed build
 
-1. Use a Mac with Xcode, its command-line tools, and an installed iOS 17 or later iPhone Simulator. CI uses Xcode 26.3 on macOS 15. Use a supported SDK for the intended submission date.
-2. Clone the repository and open the project.
+1. In Codemagic select **Start new build**, choose branch **feature/milk-tap-ios** and workflow **Milk Tap | TestFlight** (`ios-testflight`). Review the selected commit and its [codemagic.yaml](../codemagic.yaml). Only an authorised maintainer should press **Start new build**.
+2. Check the printed Git revision and the build number. The workflow accepts the manual/API source, allows the reviewed feature branch or main, and rejects pull requests, tags, webhook starts and schedules. Select the feature branch for this release. Protect both branches, restrict signing and API access to trusted maintainers, and never start a signed build from unreviewed YAML. [Codemagic reports both UI and API starts as `api`](https://docs.codemagic.io/yaml-basic-configuration/environment-variables/).
+3. Watch the profile setup, Release settings check, signed archive and final IPA checks. Confirm the single artifact is `build/testflight/MilkTap.ipa`. Check **Publishing** for a successful App Store Connect upload. If verification fails, fix the cause and rerun manually. Keep verification enabled.
+4. Wait for Apple to process the upload. Match the version and build under **TestFlight → Builds → iOS** and check processing or compliance messages. A successful upload alone does not establish beta approval. Use [the TestFlight guide](TestFlight.md) for the next steps.
 
-```sh
-git clone https://github.com/9AB3/Milk-Tap.git
-cd Milk-Tap
-git switch feature/milk-tap-ios
-open ios/MilkTap.xcodeproj
-```
+The workflow uses [App Store signing](https://docs.codemagic.io/yaml-code-signing/signing-ios/) with `distribution_type: app_store`, the existing integration and `PROJECT_BUILD_NUMBER` on both targets. It exports locally with the Production iCloud environment and leaves Xcode version management disabled. It omits the internal-only export restriction. [Codemagic publishing](https://docs.codemagic.io/yaml-publishing/app-store-connect/) authenticates and uploads the IPA. Both `submit_to_testflight` and `submit_to_app_store` are false, and no beta groups are assigned. Beta review, tester invitations and public App Store submission remain manual.
 
-3. For local signing, copy `ios/Config/Local.xcconfig.example` to `ios/Config/Local.xcconfig` and replace the team placeholder. Leave the four commented lab lines off for normal use. Keep personal settings, certificates, keys and profiles outside version control. Verify both targets use the intended team and group. Select **MilkTap**, an iPhone destination and **Run**. The app and widget target iPhone on iOS 17 or later.
-4. Run these checks from the repository root. The Simulator tests isolate their data from the group. An unsigned simulator alone cannot validate signed group access.
+## What verification covers
+
+- The preflight reads Xcode's resolved Release settings for both targets. It checks the app and widget identifiers, team, version, build, App Group, container, production compilation flag and absence of Debug or development lab flags. The generated export options must name both App Store profiles and permit external testing.
+- [The verifier](../ios/scripts/verify_archive.py) checks the signed archive **and** unpacks the exported IPA for a second check after export signing. It verifies both signatures, certificate trust, Apple Distribution identity, profile dates and authorised certificates. It checks the team ID from the selected signing files against the Spectatore Pty Ltd profiles, signatures and certificate subject. No example team ID is trusted.
+- It checks the embedded WidgetKit extension, iPhone and version metadata, privacy manifests, group and actual signed entitlements. The production host must declare `productionSamples`, Live Activities, sharing support, remote notification mode, the expected CloudKit container and service, Production environment and production APNs. The widget must have no cloud or push entitlements. Debugging, unresolved build variables, obsolete API configuration and internal-only export flags fail verification.
+
+## Optional engineering checks
+
+These commands run from the repository root. The Swift package and portable verifier fixtures use fictional data. Apple's signing round trip needs macOS. The generic iPhone build and Simulator suite need Xcode and an installed iPhone Simulator. GitHub CI runs unsigned checks separately from distribution.
 
 ```sh
 swift test --package-path ios
 python3 -m unittest discover -s ios/scripts -v
-scripts/test-ios.sh
 xcodebuild -project ios/MilkTap.xcodeproj -scheme MilkTap -configuration Release \
   -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+scripts/test-ios.sh
 ```
 
-5. For a local signed distribution archive select a generic iOS device, set an unused build number for **both** targets, select Release and **Product → Archive** with distribution profiles. In Organizer, locate the signed archive. Run `python3 ios/scripts/verify_archive.py /path/to/MilkTap.xcarchive` before distribution. This checks both signatures, the team, group, targets, versions, widget point, privacy files, Live Activities and offline boundary. A development-signed archive with debugging enabled will fail this distribution check by design.
+To repeat the artifact checks on the signing machine, use the workflow's generated export options and project build number.
 
-## Apple Developer and Codemagic
+```sh
+python3 ios/scripts/verify_archive.py build/MilkTap.xcarchive --mode production \
+  --export-options export_options.plist --build "$PROJECT_BUILD_NUMBER"
+python3 ios/scripts/verify_archive.py build/testflight/MilkTap.ipa --mode production \
+  --export-options export_options.plist --build "$PROJECT_BUILD_NUMBER"
+```
 
-1. In [Apple Developer → Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list), confirm both explicit App IDs, the shared App Group and the existing Apple Distribution certificate. Verify both **App Store Connect** provisioning profiles include the same group, team and valid certificate. Recreate only missing, expired or invalid profiles after any capability changes. Do not remove existing App IDs or revoke certificates used by other releases.
-2. In [App Store Connect](https://appstoreconnect.apple.com/apps), select the existing Milk Tap app record with the host bundle ID. The extension is embedded in this app. Confirm the most recent uploaded build number for the selected marketing version.
-3. In [Codemagic](https://codemagic.io/apps), use the existing repository integration and `codemagic.yaml`. Under team integrations verify the App Store Connect integration named **Codemagic** can upload this app. Under **Team settings → Code signing identities** confirm the certificate including its private key and both distribution profiles. Restrict signing access to trusted maintainers. Do not place credentials in the repository.
-4. **The maintainer starts this build manually.** Select the reviewed `feature/milk-tap-ios` revision and **Milk Tap | Internal TestFlight (offline)**. Check the next project build number exceeds the latest upload. The workflow requires the manual trigger source, rejects PR builds, uses `PROJECT_BUILD_NUMBER` for both targets, checks profiles and the signed archive, exports one internal-only IPA and uploads through the configured integration. It does not request external beta or App Store review.
-5. When Apple finishes processing, open **App Store Connect → Milk Tap → TestFlight**. Answer encryption and other compliance questions based on the shipped binary. This version uses Apple's CommonCrypto and CryptoKit for passphrase-protected exports. Evaluate the applicable export rules before declaring an exemption. Add the build to the intended internal group if needed.
-6. On a dedicated test iPhone with the current beta, tap **Update** in TestFlight. Keep the installed app and widget. Complete the [upgrade](Upgrade.md) and [device checks](Verification.md). TestFlight updates are a manual release step. No signed archive, upload or Apple approval follows from GitHub CI.
+For a separately prepared signed offline configuration, use `python3 ios/scripts/verify_archive.py /path/to/MilkTap.xcarchive --mode offline`. This path expects the current `Offline-Info.plist` marker, `Offline.entitlements`, no production or lab flag, Live Activities and valid distribution signing. It rejects cloud, push and sharing claims. This preserves a diagnostic path without adding another Codemagic workflow. Keep the optional Debug development lab out of distribution.
 
-## Public release gates
+Never commit credentials, profiles, signing keys, exported logs, production data or invitation links. Restrict build-log and artifact access. Keep signing material out of the unsigned GitHub workflow.
 
-- Verify a signed in-place upgrade, alerts, restart, privacy, accessibility, widget authentication and Live Activity lifecycle on hardware. Test encrypted transfer using fictional data and secure local destinations.
-- Publish privacy and support URLs, supply the policy URL through `MILK_TAP_PRIVACY_URL` using the escaped syntax in the example configuration, and verify the in-app link. Check App Privacy responses, required-reason declarations, encryption compliance, age rating, review notes, screenshots and current SDK requirements.
-- Real iCloud use remains blocked by [the privacy decision](Privacy.md). Only a separately reviewed release can enable it. Follow [CloudKit setup](CloudKit.md), then verify signed two-phone behaviour, permissions and production configuration before making claims about sharing.
-- The internal-only IPA is unsuitable for public review. Prepare a separate distribution candidate, validate in Organizer, and obtain explicit release approval before submission.
+## Before any public release
+
+Verify the [in-place upgrade](Upgrade.md), [device checks](Verification.md), accessibility, notifications and [encrypted backup recovery](Backup.md). Review the supported SDK, screenshots, age rating, privacy policy, contact URLs, encryption compliance, required-reason APIs and App Store metadata for the actual candidate. Review whether the sample exercise belongs in a public version. Personal sync remains blocked by the [privacy decision](Privacy.md). Public App Store submission requires separate authorisation.
