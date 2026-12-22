@@ -2,7 +2,17 @@ import Foundation
 import WidgetKit
 
 enum SharedTracker {
-    static let widgetKind = "MilkTapTracker"
+    static let widgetKind = "MilkTapTracker" // Preserve installed compact widgets.
+    static let leftPanelKind = "MilkTapTracker.Left"
+    static let rightPanelKind = "MilkTapTracker.Right"
+
+    static var isCloudLab: Bool {
+        #if DEBUG && MILKTAP_CLOUD_LAB
+        true
+        #else
+        false
+        #endif
+    }
 
     enum ConfigurationError: LocalizedError {
         case missingContainer
@@ -15,10 +25,16 @@ enum SharedTracker {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "MilkTapAppGroup") as? String,
               let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
         else { throw ConfigurationError.missingContainer }
-        return TrackerStore(fileURL: directory.appendingPathComponent("tracker.json"))
+        let fileName = isCloudLab ? "fictional-lab.json" : "tracker.json"
+        return TrackerStore(fileURL: directory.appendingPathComponent(fileName))
     }
 
     static func refreshWidget() {
-        WidgetCenter.shared.reloadTimelines(ofKind: widgetKind)
+        for kind in [widgetKind, leftPanelKind, rightPanelKind] {
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
+        }
+        if #available(iOS 18.0, *) {
+            ControlCenter.shared.reloadAllControls()
+        }
     }
 }

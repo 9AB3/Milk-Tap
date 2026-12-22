@@ -14,6 +14,16 @@ final class ReminderTests: XCTestCase {
         XCTAssertEqual(request.identifier, LocalReminders.request(for: due.addingTimeInterval(200)).identifier)
     }
 
+    func testLabNotificationsDoNotReuseOfflineDeliveryIdentifiers() {
+        XCTAssertEqual(LocalReminders.identifier(forLab: false), "milk-tap.next-feed")
+        XCTAssertNotEqual(LocalReminders.identifier, LocalReminders.otherIdentifier)
+        XCTAssertEqual(LocalReminders.identifier, LocalReminders.identifier(forLab: SharedTracker.isCloudLab))
+        XCTAssertEqual(LocalReminders.otherIdentifier, LocalReminders.identifier(forLab: !SharedTracker.isCloudLab))
+        let request = LocalReminders.request(for: Date().addingTimeInterval(100))
+        XCTAssertEqual(request.identifier, LocalReminders.identifier)
+        XCTAssertTrue(request.content.userInfo.isEmpty)
+    }
+
     func testWidgetStartDuringSchedulingCancelsStaleRequest() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

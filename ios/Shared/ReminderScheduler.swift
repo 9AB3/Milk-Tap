@@ -12,11 +12,18 @@ protocol ReminderDelivery: Sendable {
 }
 
 struct LocalReminders: ReminderDelivery {
-    static let identifier = "milk-tap.next-feed"
+    // Keep the original identifier for users upgrading the offline tracker.
+    // Both signed variants use the same bundle ID and notification centre.
+    static func identifier(forLab lab: Bool) -> String {
+        lab ? "milk-tap.fictional-lab.next-feed" : "milk-tap.next-feed"
+    }
+
+    static let identifier = identifier(forLab: SharedTracker.isCloudLab)
+    static let otherIdentifier = identifier(forLab: !SharedTracker.isCloudLab)
 
     static func request(for due: Date) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
-        content.title = "Milk Tap"
+        content.title = SharedTracker.isCloudLab ? "Milk Tap · Test" : "Milk Tap"
         content.body = "It’s time for your reminder."
         content.sound = .default
         // Use an absolute instant. A change of time zone must not shift the
@@ -40,6 +47,8 @@ struct LocalReminders: ReminderDelivery {
 
     func replace(with due: Date?) async throws {
         let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [Self.otherIdentifier])
+        center.removeDeliveredNotifications(withIdentifiers: [Self.otherIdentifier])
         guard let due, due > Date() else {
             center.removePendingNotificationRequests(withIdentifiers: [Self.identifier])
             return
