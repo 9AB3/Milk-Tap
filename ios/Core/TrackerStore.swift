@@ -14,6 +14,12 @@ struct TrackerStore: Sendable {
     }
 
     let fileURL: URL
+    let samples: Bool
+
+    init(fileURL: URL, samples: Bool = false) {
+        self.fileURL = fileURL
+        self.samples = samples
+    }
 
     func read() throws -> TrackerState {
         try withLock { try load() }
@@ -27,6 +33,7 @@ struct TrackerStore: Sendable {
             let before = try load()
             var state = before
             try body(&state)
+            guard state.isSample == samples else { throw TrackerError.invalidSync }
             guard state != before else { return before }
             try state.validate()
             try write(state)
@@ -35,6 +42,9 @@ struct TrackerStore: Sendable {
     }
 
     private func withLock<T>(_ work: () throws -> T) throws -> T {
+        guard (fileURL.lastPathComponent == SampleClock.fileName) == samples else {
+            throw TrackerError.invalidSync
+        }
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true
         )
@@ -55,7 +65,7 @@ struct TrackerStore: Sendable {
         } catch CocoaError.fileReadNoSuchFile {
             // Protected, unreadable or malformed files must never be mistaken for
             // first launch, even when accessed from a locked device.
-            return TrackerState()
+            return TrackerState(samples: samples)
         }
         struct Header: Decodable { let version: Int }
         let decoder = JSONDecoder()
@@ -63,13 +73,14 @@ struct TrackerStore: Sendable {
         case 1:
             // Runs once under the same lock as every writer, including an
             // extension's first read after upgrading. Validate before replacing.
-            guard let state = try? TrackerState.migrate(data) else { throw TrackerError.unreadableRecords }
+            guard !samples, let state = try? TrackerState.migrate(data) else { throw TrackerError.unreadableRecords }
             try write(state)
             return state
         case 2:
             guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else {
                 throw TrackerError.unreadableRecords
             }
+            guard snapshot.state.isSample == samples else { throw TrackerError.invalidSync }
             try snapshot.state.validate()
             return snapshot.state
         default:

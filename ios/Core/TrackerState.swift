@@ -57,6 +57,21 @@ struct TrackerState: Codable, Equatable, Sendable {
     private(set) var needsPrivacyChoice = false
     private var history = FeedHistory()
 
+    // Absent in installed personal snapshots, which retain their existing
+    // format. Only a separately opened exercise store initializes this field.
+    private enum Exercise: String, Codable, Sendable { case generatedV1 }
+    private let exercise: Exercise?
+    var isSample: Bool { exercise != nil }
+
+    init(samples: Bool = false) {
+        exercise = samples ? .generatedV1 : nil
+        if samples {
+            settings.showLastOnWidget = false
+            settings.liveActivities = false
+            needsPrivacyChoice = true
+        }
+    }
+
     private(set) var ownerAccountID: String?
     private(set) var binding: SyncBinding?
     var syncEnabled = false
@@ -87,14 +102,40 @@ struct TrackerState: Codable, Equatable, Sendable {
     func mutationID(for feedID: UUID) -> UUID? { history.mutationID(for: feedID) }
 
     var allowsWidgetDetails: Bool { !needsPrivacyChoice && settings.showLastOnWidget }
-    var allowsActiveDetails: Bool { binding?.shared != true || allowsWidgetDetails }
+    var allowsActiveDetails: Bool { (!isSample && binding?.shared != true) || allowsWidgetDetails }
 
     mutating func choosePrivacy(_ enabled: Bool) {
+        if isSample, needsPrivacyChoice || settings.showLastOnWidget != enabled { contentRevision = UUID() }
         needsPrivacyChoice = false
         settings.showLastOnWidget = enabled
     }
 
-    func nextReminder(now: Date = Date()) -> Date? {
+    /// Exercise clocks tick from a system-generated reference for this step.
+    /// The script advances exactly ten minutes per switch, even on rapid taps.
+    var sampleTimerStart: Date? {
+        guard isSample, let timer = active, let tick = history.activeSample?.stepBegan else { return nil }
+        return tick.addingTimeInterval(-timer.elapsed(at: timer.sideStart))
+    }
+
+    var sampleSideTimerStart: Date? {
+        guard isSample, let timer = active, let tick = history.activeSample?.stepBegan else { return nil }
+        return tick.addingTimeInterval(-timer.duration(on: timer.side, at: timer.sideStart))
+    }
+
+    var sampleNow: Date {
+        if isSample, let sample = history.activeSample, let tick = sample.stepBegan {
+            return sample.stepStart.addingTimeInterval(max(0, Date().timeIntervalSince(tick)))
+        }
+        guard isSample, let last = feeds.first else { return SampleClock.start(day: 0).addingTimeInterval(7200) }
+        return max(last.start.addingTimeInterval(7200), last.end)
+    }
+
+    var sampleReminder: Date? { isSample ? reminder(after: sampleNow) : nil }
+
+    /// Scheduled notifications are never produced from the exercise timeline.
+    func nextReminder(now: Date = Date()) -> Date? { isSample ? nil : reminder(after: now) }
+
+    private func reminder(after now: Date) -> Date? {
         guard settings.remindersEnabled, active == nil, let latest = feeds.first else { return nil }
         let anchor = settings.anchor == .start ? latest.start : latest.end
         let target = anchor.addingTimeInterval(TimeInterval(settings.intervalMinutes) * 60)
@@ -105,19 +146,26 @@ struct TrackerState: Codable, Equatable, Sendable {
         switch action {
         case let .start(side):
             guard active == nil else { throw TrackerError.alreadyRunning }
-            guard Segment.validDate(now) else { throw TrackerError.invalidDuration }
-            history.track(ActiveFeed(side: side, start: now), at: now)
+            if isSample {
+                try history.startSample(side)
+            } else {
+                guard Segment.validDate(now) else { throw TrackerError.invalidDuration }
+                history.track(ActiveFeed(side: side, start: now), at: now)
+            }
         case let .switchSide(revision):
             guard var current = active, current.revision == revision else { throw TrackerError.staleTimer }
-            try current.switchSide(at: now)
-            history.track(current, at: now)
+            let boundary = isSample ? current.sideStart.addingTimeInterval(SampleClock.switchInterval) : now
+            try current.switchSide(at: boundary)
+            history.track(current, at: boundary)
         case let .stop(revision):
             guard let current = active, current.revision == revision else { throw TrackerError.staleTimer }
-            history.save(try current.completed(at: now), at: now)
+            let end = isSample ? current.sideStart.addingTimeInterval(SampleClock.finalInterval) : now
+            history.save(try current.completed(at: end), at: end)
         case let .discard(revision):
             guard let current = active, current.revision == revision else { throw TrackerError.staleTimer }
             try history.delete(current.id, at: now)
         case let .save(feed):
+            guard !isSample, SampleClock.day(of: feed.id) == nil else { throw TrackerError.invalidSync }
             try feed.validate()
             guard feed.end <= now else { throw TrackerError.futureFeed }
             guard feed.id != active?.id else { throw TrackerError.alreadyRunning }
@@ -129,18 +177,39 @@ struct TrackerState: Codable, Equatable, Sendable {
             try history.delete(id, at: now)
         case let .settings(preferences):
             try preferences.validate()
-            if preferences.showLastOnWidget != settings.showLastOnWidget { needsPrivacyChoice = false }
+            if preferences.showLastOnWidget != settings.showLastOnWidget {
+                choosePrivacy(preferences.showLastOnWidget)
+            }
             settings = preferences
             return
         }
         contentRevision = UUID()
     }
 
+    var deletedSampleIDs: [UUID] { isSample ? history.deletedSampleIDs : [] }
+
+    mutating func editSample(_ id: UUID) throws {
+        guard isSample else { throw TrackerError.invalidSync }
+        try history.editSample(id)
+        contentRevision = UUID()
+    }
+
+    mutating func restoreSample(_ id: UUID) throws {
+        guard isSample else { throw TrackerError.invalidSync }
+        try history.restoreSample(id)
+        contentRevision = UUID()
+    }
+
+    private func checkDomain(_ target: SyncBinding) throws {
+        try target.validate()
+        guard (target.zoneName == SampleClock.zoneName) == isSample else { throw TrackerError.invalidSync }
+    }
+
     /// Called after explicit private opt-in or acceptance of a specific invitation.
     /// A participant gets a separate history. Even when importing local feeds,
     /// the original local history and privacy preferences stay intact.
     mutating func connect(_ target: SyncBinding, includeLocal: Bool) throws {
-        try target.validate()
+        try checkDomain(target)
         guard ownerAccountID == nil || ownerAccountID == target.accountID else { throw TrackerError.accountChanged }
         if let binding {
             guard binding == target else { throw TrackerError.accountChanged }
@@ -159,7 +228,7 @@ struct TrackerState: Codable, Equatable, Sendable {
                 try shared.restoreAlternatives(drafts)
                 quarantinedAlternatives?.removeValue(forKey: target)
             }
-            if includeLocal { shared.include(feeds) }
+            if includeLocal { shared.include(history) }
             personal = PersonalCopy(history: history, showLastOnWidget: settings.showLastOnWidget,
                                     needsPrivacyChoice: needsPrivacyChoice)
             history = shared
@@ -170,6 +239,7 @@ struct TrackerState: Codable, Equatable, Sendable {
             guard includeLocal || history.isEmpty else { throw TrackerError.historyChanged }
             history.requeueAll()
         }
+        if isSample { contentRevision = UUID() }
         ownerAccountID = target.accountID
         binding = target
         syncEnabled = true
@@ -195,6 +265,7 @@ struct TrackerState: Codable, Equatable, Sendable {
             self.personal = nil
             contentRevision = UUID()
         }
+        if isSample, binding != nil { contentRevision = UUID() }
         binding = nil
         syncEnabled = false
         lastSync = nil
@@ -212,12 +283,15 @@ struct TrackerState: Codable, Equatable, Sendable {
     mutating func merge(_ rows: [SyncRecord], for source: SyncBinding) throws {
         guard syncEnabled, source == binding else { throw TrackerError.accountChanged }
         var updated = history
-        if try updated.merge(rows) { contentRevision = UUID() }
+        try checkDomain(source)
+        if try updated.merge(rows, samples: isSample) { contentRevision = UUID() }
         history = updated
     }
 
     mutating func acknowledge(_ submitted: [SyncRecord], for source: SyncBinding) throws {
         guard syncEnabled, source == binding else { throw TrackerError.accountChanged }
+        try checkDomain(source)
+        for record in submitted { try record.validate(samples: isSample) }
         history.acknowledge(submitted)
     }
 
@@ -227,20 +301,20 @@ struct TrackerState: Codable, Equatable, Sendable {
 
     func validate() throws {
         try settings.validate()
-        try history.validate()
-        try personal?.history.validate()
+        try history.validate(samples: isSample)
+        try personal?.history.validate(samples: isSample)
         guard (binding?.shared == true) == (personal != nil), !syncEnabled || binding != nil else {
             throw TrackerError.unreadableRecords
         }
         if let binding {
-            try binding.validate()
+            try checkDomain(binding)
             guard binding.accountID == ownerAccountID else { throw TrackerError.accountChanged }
         }
         for grouped in [quarantine, quarantinedAlternatives ?? [:]] {
             for (target, rows) in grouped {
                 guard target.shared, target.accountID == ownerAccountID else { throw TrackerError.accountChanged }
-                try target.validate()
-                for row in rows { try row.validate() }
+                try checkDomain(target)
+                for row in rows { try row.validate(samples: isSample) }
             }
         }
     }

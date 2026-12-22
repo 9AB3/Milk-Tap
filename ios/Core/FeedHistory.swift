@@ -37,6 +37,8 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
     let revision: Int
     let modifiedAt: Date
     let value: Value
+    fileprivate let sample: SampleRecipe?
+    var isSample: Bool { sample != nil }
     // A new start can arrive one page before the previous stop. A provisional
     // hold names that earlier session so a proven non-overlap can release it.
     fileprivate let waitingFor: UUID?
@@ -58,10 +60,12 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
     }
 
     init(id: UUID, mutationID: UUID = UUID(), value: Value, modifiedAt: Date,
-         previous: SyncRecord? = nil, waitingFor: UUID? = nil) {
+         previous: SyncRecord? = nil, waitingFor: UUID? = nil, sample: SampleRecipe? = nil) {
         self.id = id
         self.mutationID = mutationID
-        self.modifiedAt = modifiedAt
+        let recipe = (sample ?? previous?.sample)?.updated(for: value)
+        self.sample = recipe
+        self.modifiedAt = recipe?.timestamp ?? modifiedAt
         self.value = value
         self.waitingFor = waitingFor
         revision = (previous?.revision ?? 0) + 1
@@ -71,16 +75,28 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
         ancestors = previous.map { Array($0.ancestors.suffix(511)) + [$0.mutationID] } ?? []
     }
 
-    func validate() throws {
-        guard (1..<Int.max).contains(revision), generation >= 0, generation < revision,
+    func validateSample() throws { try validate(samples: true) }
+
+    /// The transport checks the record in isolation. The store additionally
+    /// requires every row to match its own domain, including hidden drafts.
+    func validate(samples: Bool? = nil) throws {
+        guard samples == nil || samples == isSample,
+              (1..<Int.max).contains(revision), generation >= 0, generation < revision,
               Segment.validDate(modifiedAt), ancestors.count <= 512,
               !ancestors.contains(mutationID) else { throw TrackerError.invalidSync }
+        let day = sample?.day
+        guard SampleClock.day(of: id) == day, SampleClock.day(of: mutationID) == day,
+              ancestors.allSatisfy({ SampleClock.day(of: $0) == day }) else { throw TrackerError.invalidSync }
         if let waitingFor {
-            guard case .parked = value, waitingFor != id else { throw TrackerError.invalidSync }
+            guard case .parked = value, waitingFor != id,
+                  (SampleClock.day(of: waitingFor) != nil) == isSample else { throw TrackerError.invalidSync }
         }
+        try sample?.validate(self)
         switch value {
         case .active(let timer), .parked(let timer):
-            guard timer.id == id, generation == 0 else { throw TrackerError.invalidSync }
+            guard timer.id == id, generation == 0, SampleClock.day(of: timer.revision) == day else {
+                throw TrackerError.invalidSync
+            }
             try timer.validate()
         case .completed(let feed):
             guard feed.id == id else { throw TrackerError.invalidSync }
@@ -136,6 +152,33 @@ struct FeedHistory: Codable, Equatable, Sendable {
     private var acceptedOverlaps: [UUID: UUID] = [:]
 
     var active: ActiveFeed? { activeID.flatMap { records[$0]?.timer } }
+    var activeSample: SampleRecipe? { activeID.flatMap { records[$0]?.sample } }
+
+    var deletedSampleIDs: [UUID] {
+        records.values.filter { $0.sample?.phase == .deleted }
+            .sorted { $0.modifiedAt > $1.modifiedAt }.map(\.id)
+    }
+
+    mutating func startSample(_ side: Side) throws {
+        // Include tombstones and review candidates. Rapid repeats and deletes
+        // must not rewind the virtual clock or overwrite a prior exercise.
+        let day = max(records.values.compactMap { $0.sample?.nextDay }.max() ?? 0,
+                      alternatives.values.compactMap { $0.sample?.nextDay }.max() ?? 0)
+        let recipe = try SampleRecipe(day: day, first: side)
+        let timer = ActiveFeed(sample: recipe)
+        write(id: timer.id, value: .active(timer), at: recipe.start, mutation: timer.revision, sample: recipe)
+    }
+
+    mutating func editSample(_ id: UUID) throws {
+        guard let recipe = records[id]?.sample, recipe.phase == .stopped else { throw TrackerError.missingFeed }
+        let changed = recipe.flipped()
+        save(changed.feed(id: id), at: changed.finish, sample: changed)
+    }
+
+    mutating func restoreSample(_ id: UUID) throws {
+        guard let recipe = records[id]?.sample, recipe.phase == .deleted else { throw TrackerError.missingFeed }
+        save(recipe.feed(id: id), at: recipe.finish)
+    }
     func mutationID(for id: UUID) -> UUID? { records[id]?.mutationID }
     func containsFeed(_ id: UUID) -> Bool { records[id]?.feed != nil }
     var isEmpty: Bool { records.isEmpty }
@@ -185,10 +228,10 @@ struct FeedHistory: Codable, Equatable, Sendable {
         write(id: timer.id, value: .active(timer), at: now, mutation: timer.revision)
     }
 
-    mutating func save(_ feed: Feed, at now: Date) {
+    mutating func save(_ feed: Feed, at now: Date, sample: SampleRecipe? = nil) {
         guard records[feed.id]?.feed != feed else { return }
         let stopped = feed.id == activeID
-        write(id: feed.id, value: .completed(feed), at: now)
+        write(id: feed.id, value: .completed(feed), at: now, sample: sample)
         if stopped { reconcileTimers() }
     }
 
@@ -200,9 +243,11 @@ struct FeedHistory: Codable, Equatable, Sendable {
     }
 
     private mutating func write(id: UUID, value: SyncRecord.Value, at now: Date,
-                                mutation: UUID = UUID(), waitingFor: UUID? = nil) {
-        records[id] = SyncRecord(id: id, mutationID: mutation, value: value, modifiedAt: now,
-                                 previous: records[id], waitingFor: waitingFor)
+                                mutation: UUID? = nil, waitingFor: UUID? = nil, sample: SampleRecipe? = nil) {
+        let day = (sample ?? records[id]?.sample)?.day
+        let nextID = mutation ?? day.map(SampleClock.identifier) ?? UUID()
+        records[id] = SyncRecord(id: id, mutationID: nextID, value: value, modifiedAt: now,
+                                 previous: records[id], waitingFor: waitingFor, sample: sample)
         pending.insert(id)
         if case .active = value { activeID = id }
         else if id == activeID { activeID = nil }
@@ -218,16 +263,18 @@ struct FeedHistory: Codable, Equatable, Sendable {
 
     /// Import only live, completed local records after explicit sharing consent.
     /// Never transmit private deletion markers or conflict drafts into a new zone.
-    mutating func include(_ feeds: [Feed]) {
-        for feed in feeds where records[feed.id] == nil { save(feed, at: feed.end) }
+    mutating func include(_ source: FeedHistory) {
+        for feed in source.feeds where records[feed.id] == nil {
+            save(feed, at: feed.end, sample: source.records[feed.id]?.sample)
+        }
     }
 
     /// Merge a possibly incremental, out-of-order delivery. An empty page is
     /// never interpreted as a list of records that disappeared.
-    mutating func merge(_ rows: [SyncRecord]) throws -> Bool {
+    mutating func merge(_ rows: [SyncRecord], samples: Bool) throws -> Bool {
         var changed = false
         for row in rows {
-            try row.validate()
+            try row.validate(samples: samples)
             if let local = records[row.id] {
                 if row.mutationID == local.mutationID {
                     guard row == local else { throw TrackerError.invalidSync }
@@ -343,7 +390,8 @@ struct FeedHistory: Codable, Equatable, Sendable {
             return false
         case (.parked, .recover), (.alternative, .recover):
             let feed: Feed
-            if let finished = other.feed { feed = finished }
+            if let sample = other.sample { feed = sample.feed(id: other.id) }
+            else if let finished = other.feed { feed = finished }
             else if let timer = other.timer { feed = try timer.completed(at: now) }
             else { throw TrackerError.historyChanged }
             if conflict.kind == .parked {
@@ -351,7 +399,7 @@ struct FeedHistory: Codable, Equatable, Sendable {
             } else {
                 // Deterministic ID prevents double recovery from two phones.
                 guard records[other.mutationID] == nil else { throw TrackerError.historyChanged }
-                save(Feed(id: other.mutationID, segments: feed.segments), at: now)
+                save(Feed(id: other.mutationID, segments: feed.segments), at: now, sample: other.sample)
                 alternatives.removeValue(forKey: other.mutationID)
                 dismissed.insert(other.mutationID)
             }
@@ -360,12 +408,12 @@ struct FeedHistory: Codable, Equatable, Sendable {
         return true
     }
 
-    func validate() throws {
+    func validate(samples: Bool) throws {
         guard pending.isSubset(of: records.keys) else { throw TrackerError.unreadableRecords }
         var timer: UUID?
         for (id, record) in records {
             guard id == record.id else { throw TrackerError.unreadableRecords }
-            try record.validate()
+            try record.validate(samples: samples)
             if case .active = record.value {
                 guard timer == nil else { throw TrackerError.unreadableRecords }
                 timer = id
@@ -374,7 +422,7 @@ struct FeedHistory: Codable, Equatable, Sendable {
         guard activeID == timer else { throw TrackerError.unreadableRecords }
         for (id, record) in alternatives {
             guard id == record.mutationID else { throw TrackerError.unreadableRecords }
-            try record.validate()
+            try record.validate(samples: samples)
         }
     }
 }

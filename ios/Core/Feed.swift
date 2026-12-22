@@ -97,6 +97,14 @@ struct ActiveFeed: Identifiable, Codable, Equatable, Sendable {
         sideStart = start
     }
 
+    init(sample: SampleRecipe) {
+        id = SampleClock.identifier(day: sample.day)
+        revision = SampleClock.identifier(day: sample.day)
+        segments = []
+        side = sample.first
+        sideStart = sample.start
+    }
+
     func validate() throws {
         guard segments.count < 256 else { throw TrackerError.tooManySegments }
         guard Segment.validDate(sideStart) else { throw TrackerError.invalidDuration }
@@ -118,6 +126,6 @@ struct ActiveFeed: Identifiable, Codable, Equatable, Sendable {
         segments = try completed(at: now).segments
         side = side.opposite
         sideStart = now
-        revision = UUID()
+        revision = SampleClock.day(of: id).map(SampleClock.identifier) ?? UUID()
     }
 }

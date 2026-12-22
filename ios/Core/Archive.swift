@@ -45,6 +45,7 @@ enum FeedArchive {
         guard !feeds.isEmpty else { throw Failure.empty }
         var records = [UUID: Feed]()
         for feed in feeds {
+            guard SampleClock.day(of: feed.id) == nil else { throw Failure.invalid }
             do { try feed.validate() } catch { throw Failure.invalid }
             if let now, feed.end > now { throw Failure.future }
             if let other = records.updateValue(feed, forKey: feed.id), other != feed {
@@ -70,6 +71,7 @@ extension TrackerState {
     }
 
     func newFeeds(in archive: [Feed], now: Date = Date()) throws -> [Feed] {
+        guard !isSample else { throw FeedArchive.Failure.invalid }
         try FeedArchive.validate(archive, now: now)
         var seen = Set(feeds.map(FeedKey.init))
         return archive.filter { feed in
