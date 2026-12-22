@@ -11,7 +11,7 @@ final class TrackerTests: XCTestCase {
         let widget = TrackerStore(fileURL: file)
         let app = TrackerStore(fileURL: file)
         var preferences = Preferences()
-        XCTAssertFalse(preferences.showLastOnWidget)
+        XCTAssertTrue(preferences.showLastOnWidget)
         XCTAssertFalse(preferences.remindersEnabled)
         preferences.remindersEnabled = true
         try app.update { try $0.apply(.settings(preferences)) }
@@ -129,7 +129,7 @@ final class TrackerTests: XCTestCase {
         XCTAssertEqual(state, TrackerState())
     }
 
-    func testAlwaysAbleToStopAtServerLimit() throws {
+    func testAlwaysAbleToStopAtSegmentLimit() throws {
         var state = TrackerState()
         try state.apply(.start(.left), now: start)
         for step in 1...255 {

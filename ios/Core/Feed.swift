@@ -11,7 +11,7 @@ struct Segment: Codable, Equatable, Sendable {
     var start: Date
     var end: Date
 
-    var duration: TimeInterval { end.timeIntervalSince(start) }
+    var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
 
     static func validDate(_ date: Date) -> Bool {
         (0.0...253_402_300_799_999.0).contains((date.timeIntervalSince1970 * 1000).rounded())
@@ -31,7 +31,12 @@ struct Feed: Identifiable, Codable, Equatable, Sendable {
     var start: Date { segments.first?.start ?? .distantPast }
     var end: Date { segments.last?.end ?? .distantPast }
     var lastSide: Side { segments.last?.side ?? .left }
-    var duration: TimeInterval { end.timeIntervalSince(start) }
+    var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
+
+    /// All intervals use absolute instants, independent of calendars and clock changes.
+    func elapsed(sinceStartAt now: Date) -> TimeInterval { max(0, now.timeIntervalSince(start)) }
+
+    func interval(since earlier: Feed) -> TimeInterval { earlier.elapsed(sinceStartAt: start) }
 
     func duration(on side: Side) -> TimeInterval {
         segments.reduce(0) { sum, segment in
@@ -49,8 +54,7 @@ struct Feed: Identifiable, Codable, Equatable, Sendable {
                     throw TrackerError.invalidSegments
                 }
             }
-            // The wire format stores millisecond timestamps. Don't allow a
-            // boundary to collapse on export, even for a very rapid double tap.
+            // Keep adjacent boundaries distinct even in millisecond exports.
             guard Segment.validDate(segment.start), Segment.validDate(segment.end),
                   (segment.start.timeIntervalSince1970 * 1000).rounded() <
                   (segment.end.timeIntervalSince1970 * 1000).rounded() else {
@@ -69,6 +73,21 @@ struct ActiveFeed: Identifiable, Codable, Equatable, Sendable {
     private(set) var sideStart: Date
 
     var start: Date { segments.first?.start ?? sideStart }
+
+    func elapsed(at now: Date) -> TimeInterval { max(0, now.timeIntervalSince(start)) }
+
+    private func accumulated(on side: Side) -> TimeInterval {
+        Feed(id: id, segments: segments).duration(on: side)
+    }
+
+    func duration(on side: Side, at now: Date) -> TimeInterval {
+        accumulated(on: side) + (side == self.side ? max(0, now.timeIntervalSince(sideStart)) : 0)
+    }
+
+    /// Only the current side ticks. Render the other side as a fixed duration.
+    func timerStart(on side: Side) -> Date {
+        sideStart.addingTimeInterval(-accumulated(on: side))
+    }
 
     init(side: Side, start: Date) {
         id = UUID()

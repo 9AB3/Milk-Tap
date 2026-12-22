@@ -1,150 +1,341 @@
 import Foundation
 
-/// Completed feeds and tombstones share the same id across devices.
-/// Each edit has its own mutationID that remains stable across network retries.
-struct FeedChange: Codable, Equatable, Sendable {
+/// All exchange operations require the exact account and zone that started them.
+/// This identity is local metadata and never part of a session's cloud payload.
+struct SyncBinding: Codable, Hashable, Sendable {
+    let accountID: String
+    let zoneName: String
+    let ownerName: String
+    let shared: Bool
+
+    func validate() throws {
+        guard !accountID.isEmpty, !zoneName.isEmpty, !ownerName.isEmpty else { throw TrackerError.invalidSync }
+    }
+}
+
+/// One logical record for the session's entire lifetime, including deletion.
+/// Wall time is for display only. Device clock skew cannot decide a conflict.
+struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
+    enum Value: Codable, Equatable, Sendable {
+        case active(ActiveFeed)
+        case parked(ActiveFeed)
+        case completed(Feed)
+        case deleted
+
+        fileprivate var priority: Int {
+            switch self {
+            case .active: return 0
+            case .parked: return 1
+            case .completed: return 2
+            case .deleted: return 3
+            }
+        }
+    }
+
     let id: UUID
     let mutationID: UUID
-    let baseVersion: Int
-    let segments: [Segment]?
+    let revision: Int
+    let modifiedAt: Date
+    let value: Value
+    // Only an explicit local restore of a known tombstone advances generation.
+    // No number of delayed edits to an older generation can resurrect a feed.
+    private let generation: Int
+    private let ancestors: [UUID]
 
-    private enum CodingKeys: String, CodingKey { case id, mutationID, baseVersion, segments }
+    var feed: Feed? {
+        if case let .completed(feed) = value { return feed }
+        return nil
+    }
 
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encode(mutationID, forKey: .mutationID)
-        try container.encode(baseVersion, forKey: .baseVersion)
-        try container.encode(segments, forKey: .segments) // JSON null means deletion.
+    var timer: ActiveFeed? {
+        switch value {
+        case .active(let timer), .parked(let timer): return timer
+        default: return nil
+        }
+    }
+
+    init(id: UUID, mutationID: UUID = UUID(), value: Value, modifiedAt: Date, previous: SyncRecord? = nil) {
+        self.id = id
+        self.mutationID = mutationID
+        self.modifiedAt = modifiedAt
+        self.value = value
+        revision = (previous?.revision ?? 0) + 1
+        generation = (previous?.generation ?? 0) + (previous?.value == .deleted ? 1 : 0)
+        // Bounded lineage distinguishes normal updates from concurrent branches.
+        // Older ambiguous branches go to review instead of being discarded.
+        ancestors = previous.map { Array($0.ancestors.suffix(511)) + [$0.mutationID] } ?? []
+    }
+
+    func validate() throws {
+        guard (1..<Int.max).contains(revision), generation >= 0, generation < revision,
+              Segment.validDate(modifiedAt), ancestors.count <= 512,
+              !ancestors.contains(mutationID) else { throw TrackerError.invalidSync }
+        switch value {
+        case .active(let timer), .parked(let timer):
+            guard timer.id == id, generation == 0 else { throw TrackerError.invalidSync }
+            try timer.validate()
+        case .completed(let feed):
+            guard feed.id == id else { throw TrackerError.invalidSync }
+            try feed.validate()
+        case .deleted: break
+        }
+    }
+
+    fileprivate func outranks(_ other: Self) -> Bool {
+        if generation != other.generation { return generation > other.generation }
+        if value.priority != other.value.priority { return value.priority > other.value.priority }
+        if revision != other.revision { return revision > other.revision }
+        return mutationID.uuidString > other.mutationID.uuidString
+    }
+
+    fileprivate func supersedes(_ other: Self) -> Bool {
+        if generation > other.generation || ancestors.contains(other.mutationID) || value == other.value {
+            return true
+        }
+        // A completed copy may have arrived before intervening active snapshots.
+        // Its timeline already contains this earlier timer, including a parked
+        // duplicate, when the sides and all switch boundaries agree.
+        guard let timer = other.timer, let feed, timer.segments.count < feed.segments.count,
+              feed.segments.starts(with: timer.segments) else { return false }
+        let next = feed.segments[timer.segments.count]
+        return next.side == timer.side && next.start == timer.sideStart
     }
 }
 
-struct RemoteFeed: Codable, Equatable, Sendable {
-    let id: UUID
-    let mutationID: UUID
-    let version: Int
-    let segments: [Segment]?
+struct FeedConflict: Identifiable, Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable { case overlap, alternative, parked }
+    var id: UUID { other.mutationID }
+    let kind: Kind
+    let current: SyncRecord?
+    let other: SyncRecord
 }
 
-extension RemoteFeed {
-    // Require the key even for a deletion. A malformed or incomplete response
-    // must never silently convert an existing feed into a tombstone.
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(UUID.self, forKey: .id)
-        mutationID = try container.decode(UUID.self, forKey: .mutationID)
-        version = try container.decode(Int.self, forKey: .version)
-        segments = try container.decode([Segment]?.self, forKey: .segments)
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encode(mutationID, forKey: .mutationID)
-        try container.encode(version, forKey: .version)
-        try container.encode(segments, forKey: .segments)
-    }
-
-    private enum CodingKeys: String, CodingKey { case id, mutationID, version, segments }
-}
+enum ConflictResolution: Sendable { case dismiss, removeOther, recover }
 
 struct FeedHistory: Codable, Equatable, Sendable {
-    private struct Record: Codable, Equatable, Sendable {
-        let mutationID: UUID
-        var version: Int
-        let segments: [Segment]?
-        let pending: Bool
-        // A response can be lost after the server has committed. Keep only the
-        // ids of our unacknowledged edits, so a retry after another local edit
-        // can recognize the earlier write without keeping copies of the feed.
-        var predecessors: Set<UUID> = []
-    }
+    private var records: [UUID: SyncRecord] = [:]
+    private var activeID: UUID?
+    private var pending: Set<UUID> = []
+    private var alternatives: [UUID: SyncRecord] = [:]
+    private var dismissed: Set<UUID> = []
+    private var acceptedOverlaps: [UUID: UUID] = [:]
 
-    private var records: [UUID: Record] = [:]
-
-    func mutationID(for feedID: UUID) -> UUID? { records[feedID]?.mutationID }
+    var active: ActiveFeed? { activeID.flatMap { records[$0]?.timer } }
+    func mutationID(for id: UUID) -> UUID? { records[id]?.mutationID }
+    func containsFeed(_ id: UUID) -> Bool { records[id]?.feed != nil }
+    var isEmpty: Bool { records.isEmpty }
 
     var feeds: [Feed] {
-        records.compactMap { id, record in
-            record.segments.map { Feed(id: id, segments: $0) }
-        }.sorted {
+        records.values.compactMap(\.feed).sorted {
             if $0.start != $1.start { return $0.start > $1.start }
             if $0.end != $1.end { return $0.end > $1.end }
             return $0.id.uuidString < $1.id.uuidString
         }
     }
 
-    var pendingChanges: [FeedChange] {
-        records.compactMap { id, record -> FeedChange? in
-            guard record.pending else { return nil }
-            return FeedChange(
-                id: id, mutationID: record.mutationID, baseVersion: record.version, segments: record.segments
-            )
-        }.sorted { $0.id.uuidString < $1.id.uuidString }
-    }
-
-    mutating func save(_ feed: Feed) {
-        guard records[feed.id]?.segments != feed.segments else { return }
-        set(feed.id, segments: feed.segments)
-    }
-
-    mutating func delete(_ id: UUID) throws {
-        guard records[id]?.segments != nil else { throw TrackerError.missingFeed }
-        set(id, segments: nil)
-    }
-
-    private mutating func set(_ id: UUID, segments: [Segment]?) {
-        let old = records[id]
-        var record = Record(
-            mutationID: UUID(), version: old?.version ?? 0, segments: segments, pending: true
-        )
-        if let old, old.pending {
-            record.predecessors = old.predecessors
-            record.predecessors.insert(old.mutationID)
+    var pendingChanges: [SyncRecord] {
+        pending.compactMap { records[$0] }.sorted {
+            if $0.id == activeID || $1.id == activeID { return $0.id == activeID && $1.id != activeID }
+            if $0.modifiedAt != $1.modifiedAt { return $0.modifiedAt > $1.modifiedAt }
+            return $0.id.uuidString < $1.id.uuidString
         }
-        records[id] = record
     }
 
-    /// The server returns the full history. Only a submitted record can lose
-    /// a conflict. Unsent batches and edits made during an upload stay queued.
-    mutating func merge(_ rows: [RemoteFeed], submitted: [FeedChange]) throws -> Bool {
-        var seen: Set<UUID> = []
+    mutating func requeueAll() { pending = Set(records.keys) }
+
+    /// Detached timers must not restart just because a participant rejoined.
+    /// Keep them available for review until the zone confirms a newer copy.
+    var interruptedChanges: [SyncRecord] {
+        pendingChanges + alternatives.values.filter { records[$0.id] == nil }
+    }
+
+    mutating func resume(_ interrupted: [SyncRecord]) throws {
+        for row in interrupted {
+            try row.validate()
+            if case .active = row.value { alternatives[row.mutationID] = row }
+            else { records[row.id] = row }
+        }
+        requeueAll()
+    }
+
+    mutating func acknowledge(_ submitted: [SyncRecord]) {
+        // An older upload must never clear a switch, stop or edit made in flight.
+        for row in submitted where records[row.id] == row { pending.remove(row.id) }
+    }
+
+    mutating func track(_ timer: ActiveFeed, at now: Date) {
+        write(id: timer.id, value: .active(timer), at: now, mutation: timer.revision)
+    }
+
+    mutating func save(_ feed: Feed, at now: Date) {
+        guard records[feed.id]?.feed != feed else { return }
+        write(id: feed.id, value: .completed(feed), at: now)
+    }
+
+    mutating func delete(_ id: UUID, at now: Date) throws {
+        guard let old = records[id], old.value != .deleted else { throw TrackerError.missingFeed }
+        write(id: id, value: .deleted, at: now)
+    }
+
+    private mutating func write(id: UUID, value: SyncRecord.Value, at now: Date, mutation: UUID = UUID()) {
+        records[id] = SyncRecord(id: id, mutationID: mutation, value: value, modifiedAt: now, previous: records[id])
+        pending.insert(id)
+        if case .active = value { activeID = id }
+        else if id == activeID { activeID = nil }
+    }
+
+    /// Import the old schema without round-tripping dates or inventing a cloud
+    /// account. Tombstones and mutation IDs remain usable for duplicate checks.
+    mutating func migrate(id: UUID, mutation: UUID, segments: [Segment]?) {
+        let feed = segments.map { Feed(id: id, segments: $0) }
+        write(id: id, value: feed.map(SyncRecord.Value.completed) ?? .deleted,
+              at: feed?.end ?? Date(timeIntervalSince1970: 0), mutation: mutation)
+    }
+
+    /// Import only live, completed local records after explicit sharing consent.
+    /// Never transmit private deletion markers or conflict drafts into a new zone.
+    mutating func include(_ feeds: [Feed]) {
+        for feed in feeds where records[feed.id] == nil { save(feed, at: feed.end) }
+    }
+
+    /// Merge a possibly incremental, out-of-order delivery. An empty page is
+    /// never interpreted as a list of records that disappeared.
+    mutating func merge(_ rows: [SyncRecord]) throws -> Bool {
+        var changed = false
         for row in rows {
-            guard row.version > 0, seen.insert(row.id).inserted else { throw TrackerError.invalidSync }
-            if let segments = row.segments {
-                try Feed(id: row.id, segments: segments).validate()
+            try row.validate()
+            if let local = records[row.id] {
+                if row.mutationID == local.mutationID {
+                    guard row == local else { throw TrackerError.invalidSync }
+                    pending.remove(row.id)
+                    continue
+                }
+                let localWins = local.outranks(row)
+                let winner = localWins ? local : row
+                let other = localWins ? row : local
+                if !winner.supersedes(other) {
+                    preserve(other, against: winner)
+                    // A losing cloud branch needs a conditional replacement.
+                    if localWins { pending.insert(local.id) }
+                }
+                if localWins { continue }
             }
-        }
-
-        let attempted = Dictionary(submitted.map { ($0.id, $0.mutationID) }, uniquingKeysWith: { first, _ in first })
-        var conflict = false
-        for row in rows {
-            if var local = records[row.id] {
-                guard row.version > local.version else { continue }
-                if local.pending && row.mutationID != local.mutationID {
-                    if local.predecessors.contains(row.mutationID) {
-                        local.version = row.version
-                        local.predecessors.remove(row.mutationID)
-                        records[row.id] = local
-                        continue
-                    }
-                    guard attempted[row.id] == local.mutationID else { continue }
-                    conflict = true
+            if records[row.id] == nil, !alternatives.isEmpty {
+                // Only detached timers are pending reauthorization. An update
+                // must never remove a different, unresolved historical edit.
+                alternatives = alternatives.filter { _, other in
+                    other.id != row.id || !row.supersedes(other)
                 }
             }
-            records[row.id] = Record(
-                mutationID: row.mutationID, version: row.version, segments: row.segments, pending: false
-            )
+            records[row.id] = row
+            pending.remove(row.id)
+            changed = true
         }
-        return conflict
+        if changed { reconcileTimers() }
+        return changed
     }
 
-    func validate(excluding activeID: UUID?) throws {
-        for (id, record) in records {
-            guard id != activeID, record.version >= 0, record.version > 0 || record.pending else {
-                throw TrackerError.unreadableRecords
+    private mutating func preserve(_ displaced: SyncRecord, against winner: SyncRecord) {
+        guard displaced.value != .deleted, !dismissed.contains(displaced.mutationID) else { return }
+        // Two taps on the same segment should switch only once.
+        if let lhs = displaced.timer, let rhs = winner.timer, lhs.start == rhs.start,
+           lhs.side == rhs.side, lhs.segments.count == rhs.segments.count,
+           lhs.segments.dropLast() == rhs.segments.dropLast() { return }
+        alternatives[displaced.mutationID] = displaced
+    }
+
+    /// Independent offline starts have different IDs. All devices elect the
+    /// earliest start, then the lowest ID. Never let the losing session restart
+    /// when the winner stops. Keep its full timeline for manual review instead.
+    private mutating func reconcileTimers() {
+        let candidates = records.values.compactMap { record -> ActiveFeed? in
+            if case .active(let timer) = record.value { return timer }
+            return nil
+        }.sorted {
+            if $0.start != $1.start { return $0.start < $1.start }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+        activeID = nil
+        guard !candidates.isEmpty else { return }
+        let lastFinish = records.values.compactMap { $0.feed?.end }.max()
+        for timer in candidates {
+            if activeID == nil, lastFinish.map({ $0 <= timer.start }) ?? true {
+                activeID = timer.id
+            } else {
+                write(id: timer.id, value: .parked(timer), at: timer.sideStart)
             }
-            if let segments = record.segments { try Feed(id: id, segments: segments).validate() }
+        }
+    }
+
+    var conflicts: [FeedConflict] {
+        var result = alternatives.values.map {
+            FeedConflict(kind: .alternative, current: records[$0.id], other: $0)
+        }
+        for record in records.values {
+            if case .parked = record.value {
+                result.append(FeedConflict(kind: .parked, current: activeID.flatMap { records[$0] }, other: record))
+            }
+        }
+        // At most one suggestion per overlapping session. Both feeds stay in
+        // the log unless the user explicitly removes one.
+        var previous: Feed?
+        for feed in feeds.reversed() {
+            if let previous, feed.start < previous.end, let current = records[previous.id],
+               let other = records[feed.id], acceptedOverlaps[other.mutationID] != current.mutationID {
+                result.append(FeedConflict(kind: .overlap, current: current, other: other))
+            }
+            if previous.map({ $0.end < feed.end }) ?? true { previous = feed }
+        }
+        return result.sorted { $0.id.uuidString < $1.id.uuidString }
+    }
+
+    mutating func resolve(_ conflict: FeedConflict, using decision: ConflictResolution, now: Date) throws -> Bool {
+        guard conflicts.contains(conflict) else { throw TrackerError.historyChanged }
+        let other = conflict.other
+        switch (conflict.kind, decision) {
+        case (.overlap, .dismiss):
+            acceptedOverlaps[other.mutationID] = conflict.current?.mutationID
+            return false
+        case (.overlap, .removeOther), (.parked, .dismiss):
+            try delete(other.id, at: now)
+        case (.alternative, .dismiss):
+            alternatives.removeValue(forKey: other.mutationID)
+            dismissed.insert(other.mutationID)
+            return false
+        case (.parked, .recover), (.alternative, .recover):
+            let feed: Feed
+            if let finished = other.feed { feed = finished }
+            else if let timer = other.timer { feed = try timer.completed(at: now) }
+            else { throw TrackerError.historyChanged }
+            if conflict.kind == .parked {
+                save(feed, at: now)
+            } else {
+                // Deterministic ID prevents double recovery from two phones.
+                guard records[other.mutationID] == nil else { throw TrackerError.historyChanged }
+                save(Feed(id: other.mutationID, segments: feed.segments), at: now)
+                alternatives.removeValue(forKey: other.mutationID)
+                dismissed.insert(other.mutationID)
+            }
+        default: throw TrackerError.historyChanged
+        }
+        return true
+    }
+
+    func validate() throws {
+        guard pending.isSubset(of: records.keys) else { throw TrackerError.unreadableRecords }
+        var timer: UUID?
+        for (id, record) in records {
+            guard id == record.id else { throw TrackerError.unreadableRecords }
+            try record.validate()
+            if case .active = record.value {
+                guard timer == nil else { throw TrackerError.unreadableRecords }
+                timer = id
+            }
+        }
+        guard activeID == timer else { throw TrackerError.unreadableRecords }
+        for (id, record) in alternatives {
+            guard id == record.mutationID else { throw TrackerError.unreadableRecords }
+            try record.validate()
         }
     }
 }

@@ -57,18 +57,30 @@ struct TrackerStore: Sendable {
             // first launch, even when accessed from a locked device.
             return TrackerState()
         }
-        guard let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              snapshot.version == 1 else {
+        struct Header: Decodable { let version: Int }
+        let decoder = JSONDecoder()
+        switch try? decoder.decode(Header.self, from: data).version {
+        case 1:
+            // Runs once under the same lock as every writer, including an
+            // extension's first read after upgrading. Validate before replacing.
+            guard let state = try? TrackerState.migrate(data) else { throw TrackerError.unreadableRecords }
+            try write(state)
+            return state
+        case 2:
+            guard let snapshot = try? decoder.decode(Snapshot.self, from: data) else {
+                throw TrackerError.unreadableRecords
+            }
+            try snapshot.state.validate()
+            return snapshot.state
+        default:
             throw TrackerError.unreadableRecords
         }
-        try snapshot.state.validate()
-        return snapshot.state
     }
 
     private func write(_ state: TrackerState) throws {
-        let data = try JSONEncoder().encode(Snapshot(version: 1, state: state))
+        let data = try JSONEncoder().encode(Snapshot(version: 2, state: state))
         var staging = fileURL.appendingPathExtension("new")
-        defer { try? FileManager.default.removeItem(at: staging) }
+        defer { _ = unlink(staging.path) }
         #if os(iOS)
         // Widget timelines need read access after first unlock. Uploads are
         // opt-in, so also keep the local history out of iCloud device backups.
