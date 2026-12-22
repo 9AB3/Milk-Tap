@@ -64,7 +64,9 @@ struct WidgetGuide: View {
     }
 
     private var partnerNote: some View {
-        Label("Partner sharing is for fictional tests only. Either phone can start or finish a feed once changes arrive. Each phone has its own Lock Screen settings.",
+        Label(SharedTracker.samplesAvailable
+              ? "To test a handover, connect in Partner Sharing, allow sample details and add the separate Sample widget on each phone. Your ordinary widgets always use personal history."
+              : "These widgets use your local history and this iPhone’s privacy settings.",
               systemImage: "person.2")
             .font(.footnote)
             .foregroundStyle(Color.milkSecondary)

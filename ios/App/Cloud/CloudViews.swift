@@ -5,24 +5,18 @@ struct PartnerSection: View {
 
     var body: some View {
         Section("Partner Sharing") {
-            #if DEBUG
-            if SharedTracker.isCloudLab {
-                SharingRows(model: model, cloud: model.cloud)
+            if let target = model.sharingModel {
+                SharingRows(model: target, cloud: target.cloud)
             } else {
-                offline
+                Label(SharedTracker.samplesAvailable
+                      ? "Sample history is unavailable. Reopen Milk Tap to retry. Personal feeds stay on this iPhone."
+                      : "This build keeps feeds on this iPhone. Partner sharing is unavailable.",
+                      systemImage: "person.2")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.milkSecondary)
             }
-            #else
-            offline
-            #endif
         }
         .listRowBackground(Color.milkSurface)
-    }
-
-    private var offline: some View {
-        Label("Partner sharing is unavailable in this offline build. Your feeds stay on this iPhone.",
-              systemImage: "person.2")
-            .font(.subheadline)
-            .foregroundStyle(Color.milkSecondary)
     }
 }
 
@@ -30,19 +24,11 @@ struct CloudDataRows: View {
     @ObservedObject var model: TrackerModel
 
     var body: some View {
-        #if DEBUG
         if SharedTracker.isCloudLab {
             SyncRows(model: model, cloud: model.cloud)
         } else {
-            offline
+            LabeledContent("Personal history", value: "On this iPhone")
         }
-        #else
-        offline
-        #endif
-    }
-
-    private var offline: some View {
-        LabeledContent("iCloud sync", value: "Unavailable")
     }
 }
 
@@ -50,11 +36,9 @@ struct SyncNotice: View {
     @ObservedObject var model: TrackerModel
 
     var body: some View {
-        #if DEBUG
         if SharedTracker.isCloudLab {
             LabNotice(model: model, cloud: model.cloud)
         }
-        #endif
         if !model.state.conflicts.isEmpty {
             NavigationLink {
                 ConflictReview(model: model)
@@ -99,14 +83,14 @@ private struct ReviewRow: View {
                 details(current, title: "Current")
             }
             details(conflict.other, title: overlap ? "Overlapping feed" : "Other version")
-            if conflict.other.timer != nil {
+            if conflict.other.timer != nil && !model.state.isSample {
                 DatePicker("Finish time", selection: $end, in: ...Date())
             }
             if overlap {
                 Button("Keep both") { model.resolve(conflict, using: .dismiss, at: Date()) }
             } else {
                 Button("Save as a separate feed") { model.resolve(conflict, using: .recover, at: end) }
-                    .disabled(conflict.other.timer.map { end <= $0.sideStart } ?? false)
+                    .disabled(!model.state.isSample && (conflict.other.timer.map { end <= $0.sideStart } ?? false))
             }
             Button(overlap ? "Delete overlapping feed" : "Discard other version", role: .destructive) {
                 removing = true
@@ -123,15 +107,20 @@ private struct ReviewRow: View {
         }
     }
 
+    private func label(_ id: UUID, date: Date) -> String {
+        guard model.state.isSample else { return date.formatted(date: .abbreviated, time: .standard) }
+        return "Sample · " + SampleClock.format(date) + " · " + id.uuidString.suffix(4)
+    }
+
     private func details(_ row: SyncRecord, title: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(.headline)
             if let feed = row.feed {
-                Text(feed.start.formatted(date: .abbreviated, time: .standard))
+                Text(label(feed.id, date: feed.start))
                 Text("\(FeedFormat.duration(feed.duration)) · Last side \(feed.lastSide.rawValue)")
             } else if let timer = row.timer {
-                Text(timer.start.formatted(date: .abbreviated, time: .standard))
-                Text("Last side \(timer.side.rawValue) since \(timer.sideStart.formatted(date: .omitted, time: .standard))")
+                Text(label(timer.id, date: timer.start))
+                Text("Last side \(timer.side.rawValue) since \(model.state.isSample ? SampleClock.format(timer.sideStart) : timer.sideStart.formatted(date: .omitted, time: .standard))")
             } else {
                 Text("Deleted")
             }

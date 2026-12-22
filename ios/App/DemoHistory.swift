@@ -42,6 +42,10 @@ struct DemoScreen: View {
     var body: some View {
         switch scene {
         case "settings": NavigationStack { SettingsView(model: model) }
+        case "samples":
+            if let samples = model.samples {
+                NavigationStack { SampleSharingView(model: samples, cloud: samples.cloud) }
+            }
         case "privacy": NavigationStack { PrivacyNotice() }
         case "guide": NavigationStack { WidgetGuide() }
         case "controls": NavigationStack { ControlGuide() }

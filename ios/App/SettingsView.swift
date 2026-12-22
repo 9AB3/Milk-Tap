@@ -137,7 +137,7 @@ struct SettingsView: View {
         } header: {
             Text("iCloud and data")
         } footer: {
-            Text("An export is a separate encrypted copy of completed feeds. Sync carries deletions across devices.")
+            Text("An export is a separate encrypted copy of completed feeds. It excludes the partner sharing exercise.")
         }
         .listRowBackground(Color.milkSurface)
     }
@@ -211,7 +211,11 @@ struct PrivacyNotice: View {
                     section("Fictional data only", "This development build uses a separate history to test optional iCloud sync and partner invitations. Only use fictional feeds. Never import real history here.")
                     section("Partner access", "With your permission, your partner can see and change feeds and active timers. Deletions sync too. Removing a partner stops future access once detected. Copies they already exported remain outside Milk Tap.")
                 } else {
-                    section("Offline by default", "This build keeps your history on this iPhone. iCloud sync and partner sharing are unavailable. A separate development build can test these features with fictional records only.")
+                    section("Personal history", "Your personal timers, completed feeds and imports stay on this iPhone. They can’t be shared through iCloud.")
+                    if SharedTracker.samplesAvailable {
+                        section("Partner sharing test", "With your permission, Apple stores generated examples and test actions in a separate private iCloud history. A test step records when it began so both phones can display a timer. Your partner can see, edit and delete samples. Both phones keep separate display and reminder settings.")
+                        section("Private invitations", "Apple looks up the intended Apple Account. Milk Tap doesn’t save the address. Removing a partner or leaving hides shared examples on their phone when the change is detected. The owner keeps the sample history.")
+                    }
                 }
                 section("Manage your history", "Tap a feed in History to edit or delete it. Undo is available briefly. Import adds new records without replacing existing entries. Delete unwanted exports separately in Files.")
                 section("Protect exports", "Keep your passphrase safe. Milk Tap can’t recover it. Choose secure local storage and keep health information out of iCloud Drive.")
