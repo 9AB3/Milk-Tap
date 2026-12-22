@@ -71,11 +71,17 @@ struct TrackerState: Codable, Equatable, Sendable {
 
     private var personal: PersonalCopy?
     private var quarantine: [SyncBinding: [SyncRecord]] = [:]
+    // Separate from the outbox. Unresolved alternatives must never be
+    // automatically promoted to a feed or sent on an authorized rejoin.
+    private var quarantinedAlternatives: [SyncBinding: [SyncRecord]]?
 
     var active: ActiveFeed? { history.active }
     var feeds: [Feed] { history.feeds }
     var pendingChanges: [SyncRecord] { binding == nil ? [] : history.pendingChanges }
-    var quarantinedChangeCount: Int { quarantine.values.reduce(0) { $0 + $1.count } }
+    var quarantinedChangeCount: Int {
+        quarantine.values.reduce(0) { $0 + $1.count }
+            + (quarantinedAlternatives?.values.reduce(0) { $0 + $1.count } ?? 0)
+    }
     var conflicts: [FeedConflict] { history.conflicts }
 
     func mutationID(for feedID: UUID) -> UUID? { history.mutationID(for: feedID) }
@@ -149,6 +155,10 @@ struct TrackerState: Codable, Equatable, Sendable {
                 try shared.resume(interrupted)
                 quarantine.removeValue(forKey: target)
             }
+            if let drafts = quarantinedAlternatives?[target] {
+                try shared.restoreAlternatives(drafts)
+                quarantinedAlternatives?.removeValue(forKey: target)
+            }
             if includeLocal { shared.include(feeds) }
             personal = PersonalCopy(history: history, showLastOnWidget: settings.showLastOnWidget,
                                     needsPrivacyChoice: needsPrivacyChoice)
@@ -168,12 +178,17 @@ struct TrackerState: Codable, Equatable, Sendable {
     }
 
     /// Hide all participant data immediately on confirmed revocation or leave.
-    /// Preserve only the interrupted outbox, separate from normal app, widget
-    /// and export access. The owner's history is never removed on disconnect.
+    /// Preserve the interrupted outbox and review drafts separately from app,
+    /// widget and export access. The owner's history stays on their device.
     mutating func disconnect() {
         if let binding, binding.shared, let personal {
-            let interrupted = history.interruptedChanges
+            let interrupted = history.pendingChanges
             if !interrupted.isEmpty { quarantine[binding] = interrupted }
+            let drafts = history.unresolvedAlternatives
+            if !drafts.isEmpty {
+                if quarantinedAlternatives == nil { quarantinedAlternatives = [:] }
+                quarantinedAlternatives?[binding] = drafts
+            }
             history = personal.history
             settings.showLastOnWidget = personal.showLastOnWidget
             needsPrivacyChoice = personal.needsPrivacyChoice
@@ -221,10 +236,12 @@ struct TrackerState: Codable, Equatable, Sendable {
             try binding.validate()
             guard binding.accountID == ownerAccountID else { throw TrackerError.accountChanged }
         }
-        for (target, rows) in quarantine {
-            guard target.shared, target.accountID == ownerAccountID else { throw TrackerError.accountChanged }
-            try target.validate()
-            for row in rows { try row.validate() }
+        for grouped in [quarantine, quarantinedAlternatives ?? [:]] {
+            for (target, rows) in grouped {
+                guard target.shared, target.accountID == ownerAccountID else { throw TrackerError.accountChanged }
+                try target.validate()
+                for row in rows { try row.validate() }
+            }
         }
     }
 }

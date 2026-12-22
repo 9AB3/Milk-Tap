@@ -289,6 +289,119 @@ final class HistoryTests: XCTestCase {
         XCTAssertEqual(a.feeds, [shared])
     }
 
+    func testLosingEditSurvivesRevocationOnlyAsReviewForExactZone() throws {
+        for deletion in [true, false] {
+            var a = try linked(owner)
+            var b = try linked(partner)
+            let original = fixture()
+            try a.apply(.save(original))
+            try send(&a, to: &b)
+            var local = original
+            local.segments[0].end.addTimeInterval(30)
+            try b.apply(.save(local))
+            if deletion {
+                try a.apply(.delete(original.id))
+            } else {
+                var winner = original
+                for _ in 0..<2 {
+                    winner.segments[0].end.addTimeInterval(45)
+                    try a.apply(.save(winner))
+                }
+            }
+            let remote = a.pendingChanges
+            try b.merge(remote, for: partner)
+            let alternative = try XCTUnwrap(b.conflicts.first?.other)
+            XCTAssertEqual(alternative.feed, local)
+            XCTAssertTrue(b.pendingChanges.isEmpty)
+            b.disconnect()
+            XCTAssertTrue(b.conflicts.isEmpty)
+            XCTAssertTrue(b.feeds.isEmpty)
+            XCTAssertEqual(b.quarantinedChangeCount, 1)
+            b = try JSONDecoder().decode(TrackerState.self, from: JSONEncoder().encode(b))
+            try b.validate()
+            let stranger = SyncBinding(accountID: "B", zoneName: "family", ownerName: "elsewhere", shared: true)
+            try b.connect(stranger, includeLocal: false)
+            XCTAssertTrue(b.conflicts.isEmpty)
+            XCTAssertTrue(b.pendingChanges.isEmpty)
+            b.disconnect()
+            try b.connect(partner, includeLocal: false)
+            XCTAssertEqual(b.quarantinedChangeCount, 0)
+            XCTAssertEqual(b.conflicts.first?.other, alternative)
+            XCTAssertTrue(b.feeds.isEmpty)
+            XCTAssertTrue(b.pendingChanges.isEmpty)
+            try b.merge(remote, for: partner)
+            XCTAssertEqual(b.conflicts.first?.other, alternative)
+            XCTAssertEqual(b.feeds, a.feeds)
+            XCTAssertTrue(b.pendingChanges.isEmpty)
+            try b.resolve(XCTUnwrap(b.conflicts.first), using: .recover)
+            let recovered = try XCTUnwrap(b.pendingChanges.first)
+            XCTAssertNotEqual(recovered.id, original.id)
+            XCTAssertEqual(recovered.feed?.segments, local.segments)
+        }
+    }
+
+    func testPreviousStopAndNewStartMayArriveOnDifferentPagesInEitherOrder() throws {
+        var a = try linked(owner)
+        var b = try linked(partner)
+        try a.apply(.start(.left), now: start)
+        try send(&a, to: &b)
+        try a.apply(.stop(timer(a).revision), now: start.addingTimeInterval(600))
+        try a.apply(.start(.right), now: start.addingTimeInterval(3600))
+        let expected = try timer(a)
+        let stop = try XCTUnwrap(a.pendingChanges.first { $0.feed != nil })
+        let next = try XCTUnwrap(a.pendingChanges.first { $0.timer != nil })
+        for pages in [[[next], [stop]], [[stop], [next]], [[next, stop]]] {
+            var device = b
+            for page in pages {
+                try device.merge(page, for: partner)
+                device = try JSONDecoder().decode(TrackerState.self, from: JSONEncoder().encode(device))
+                try device.validate()
+            }
+            XCTAssertEqual(device.active, expected)
+            XCTAssertEqual(device.feeds, a.feeds)
+            XCTAssertTrue(device.conflicts.isEmpty)
+            // Delayed snapshots must not revive the completed session or
+            // incorrectly park the new one after the clock has moved on.
+            try device.merge([stop, next], for: partner)
+            XCTAssertEqual(device.active, expected)
+            try device.apply(.switchSide(expected.revision), now: expected.start.addingTimeInterval(60))
+            XCTAssertEqual(device.active?.side, .left)
+        }
+
+        // A real switch beats incidental revisions made while the timer waited
+        // for the previous session's end, both before and after that page.
+        try a.apply(.switchSide(expected.revision), now: expected.start.addingTimeInterval(60))
+        let changed = try XCTUnwrap(a.pendingChanges.first { $0.timer != nil })
+        for pages in [[next, changed, stop], [next, stop, changed]] {
+            var device = b
+            for row in pages { try device.merge([row], for: partner) }
+            XCTAssertEqual(device.active, a.active)
+            XCTAssertEqual(device.feeds, a.feeds)
+            XCTAssertTrue(device.conflicts.isEmpty)
+        }
+    }
+
+    func testSameSessionStopWinsEvenWhenConcurrentSwitchHasHigherRevision() throws {
+        var a = try linked(owner)
+        var b = try linked(partner)
+        try a.apply(.start(.right), now: start)
+        try send(&a, to: &b)
+        try a.apply(.stop(timer(a).revision), now: start.addingTimeInterval(600))
+        for offset in [300.0, 600.0, 900.0] {
+            try b.apply(.switchSide(timer(b).revision), now: start.addingTimeInterval(offset))
+        }
+        let switched = b.pendingChanges
+        let stopped = a.pendingChanges
+        try a.merge(switched, for: owner)
+        try b.merge(stopped, for: partner)
+        try b.merge(switched, for: partner)
+        XCTAssertNil(a.active)
+        XCTAssertNil(b.active)
+        XCTAssertEqual(a.feeds, b.feeds)
+        XCTAssertEqual(a.feeds.first?.duration, 600)
+        XCTAssertEqual(a.feeds.first?.segments.count, 1)
+    }
+
     func testRevokedTimerDoesNotLeakOrRestartOnRejoin() throws {
         var b = try linked(partner)
         b.choosePrivacy(true)

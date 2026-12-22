@@ -37,6 +37,9 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
     let revision: Int
     let modifiedAt: Date
     let value: Value
+    // A new start can arrive one page before the previous stop. A provisional
+    // hold names that earlier session so a proven non-overlap can release it.
+    fileprivate let waitingFor: UUID?
     // Only an explicit local restore of a known tombstone advances generation.
     // No number of delayed edits to an older generation can resurrect a feed.
     private let generation: Int
@@ -54,11 +57,13 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
-    init(id: UUID, mutationID: UUID = UUID(), value: Value, modifiedAt: Date, previous: SyncRecord? = nil) {
+    init(id: UUID, mutationID: UUID = UUID(), value: Value, modifiedAt: Date,
+         previous: SyncRecord? = nil, waitingFor: UUID? = nil) {
         self.id = id
         self.mutationID = mutationID
         self.modifiedAt = modifiedAt
         self.value = value
+        self.waitingFor = waitingFor
         revision = (previous?.revision ?? 0) + 1
         generation = (previous?.generation ?? 0) + (previous?.value == .deleted ? 1 : 0)
         // Bounded lineage distinguishes normal updates from concurrent branches.
@@ -70,6 +75,9 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
         guard (1..<Int.max).contains(revision), generation >= 0, generation < revision,
               Segment.validDate(modifiedAt), ancestors.count <= 512,
               !ancestors.contains(mutationID) else { throw TrackerError.invalidSync }
+        if let waitingFor {
+            guard case .parked = value, waitingFor != id else { throw TrackerError.invalidSync }
+        }
         switch value {
         case .active(let timer), .parked(let timer):
             guard timer.id == id, generation == 0 else { throw TrackerError.invalidSync }
@@ -83,7 +91,14 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
 
     fileprivate func outranks(_ other: Self) -> Bool {
         if generation != other.generation { return generation > other.generation }
-        if value.priority != other.value.priority { return value.priority > other.value.priority }
+        // A provisional hold and a running feed are both open. Prefer genuine
+        // side progress over extra revisions caused by reordered page arrivals.
+        let rank = waitingFor == nil ? value.priority : 0
+        let otherRank = other.waitingFor == nil ? other.value.priority : 0
+        if rank != otherRank { return rank > otherRank }
+        if rank == 0, let lhs = timer, let rhs = other.timer, lhs.segments.count != rhs.segments.count {
+            return lhs.segments.count > rhs.segments.count
+        }
         if revision != other.revision { return revision > other.revision }
         return mutationID.uuidString > other.mutationID.uuidString
     }
@@ -92,13 +107,13 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
         if generation > other.generation || ancestors.contains(other.mutationID) || value == other.value {
             return true
         }
-        // A completed copy may have arrived before intervening active snapshots.
-        // Its timeline already contains this earlier timer, including a parked
-        // duplicate, when the sides and all switch boundaries agree.
-        guard let timer = other.timer, let feed, timer.segments.count < feed.segments.count,
-              feed.segments.starts(with: timer.segments) else { return false }
-        let next = feed.segments[timer.segments.count]
-        return next.side == timer.side && next.start == timer.sideStart
+        // Switches and stops can arrive before intervening snapshots. An
+        // earlier timer is already included if all its boundaries agree.
+        guard let previous = other.timer, let segments = feed?.segments ?? timer?.segments,
+              previous.segments.count < segments.count,
+              segments.starts(with: previous.segments) else { return false }
+        let next = segments[previous.segments.count]
+        return next.side == previous.side && next.start == previous.sideStart
     }
 }
 
@@ -143,10 +158,13 @@ struct FeedHistory: Codable, Equatable, Sendable {
 
     mutating func requeueAll() { pending = Set(records.keys) }
 
-    /// Detached timers must not restart just because a participant rejoined.
-    /// Keep them available for review until the zone confirms a newer copy.
-    var interruptedChanges: [SyncRecord] {
-        pendingChanges + alternatives.values.filter { records[$0.id] == nil }
+    var unresolvedAlternatives: [SyncRecord] { Array(alternatives.values) }
+
+    mutating func restoreAlternatives(_ drafts: [SyncRecord]) throws {
+        for draft in drafts {
+            try draft.validate()
+            alternatives[draft.mutationID] = draft
+        }
     }
 
     mutating func resume(_ interrupted: [SyncRecord]) throws {
@@ -169,16 +187,22 @@ struct FeedHistory: Codable, Equatable, Sendable {
 
     mutating func save(_ feed: Feed, at now: Date) {
         guard records[feed.id]?.feed != feed else { return }
+        let stopped = feed.id == activeID
         write(id: feed.id, value: .completed(feed), at: now)
+        if stopped { reconcileTimers() }
     }
 
     mutating func delete(_ id: UUID, at now: Date) throws {
         guard let old = records[id], old.value != .deleted else { throw TrackerError.missingFeed }
+        let discarded = id == activeID
         write(id: id, value: .deleted, at: now)
+        if discarded { reconcileTimers() }
     }
 
-    private mutating func write(id: UUID, value: SyncRecord.Value, at now: Date, mutation: UUID = UUID()) {
-        records[id] = SyncRecord(id: id, mutationID: mutation, value: value, modifiedAt: now, previous: records[id])
+    private mutating func write(id: UUID, value: SyncRecord.Value, at now: Date,
+                                mutation: UUID = UUID(), waitingFor: UUID? = nil) {
+        records[id] = SyncRecord(id: id, mutationID: mutation, value: value, modifiedAt: now,
+                                 previous: records[id], waitingFor: waitingFor)
         pending.insert(id)
         if case .active = value { activeID = id }
         else if id == activeID { activeID = nil }
@@ -224,7 +248,7 @@ struct FeedHistory: Codable, Equatable, Sendable {
                 // Only detached timers are pending reauthorization. An update
                 // must never remove a different, unresolved historical edit.
                 alternatives = alternatives.filter { _, other in
-                    other.id != row.id || !row.supersedes(other)
+                    other.timer == nil || other.id != row.id || !row.supersedes(other)
                 }
             }
             records[row.id] = row
@@ -245,13 +269,24 @@ struct FeedHistory: Codable, Equatable, Sendable {
     }
 
     /// Independent offline starts have different IDs. All devices elect the
-    /// earliest start, then the lowest ID. Never let the losing session restart
-    /// when the winner stops. Keep its full timeline for manual review instead.
+    /// earliest start, then the lowest ID. Only a confirmed earlier completion
+    /// can release a waiting timer. Actual overlaps stay parked for review.
     private mutating func reconcileTimers() {
-        let candidates = records.values.compactMap { record -> ActiveFeed? in
-            if case .active(let timer) = record.value { return timer }
-            return nil
-        }.sorted {
+        var candidates: [ActiveFeed] = []
+        for record in records.values {
+            if case .active(let timer) = record.value { candidates.append(timer) }
+            guard let previous = record.waitingFor, let blocker = records[previous],
+                  let timer = record.timer else { continue }
+            switch blocker.value {
+            case .completed(let feed) where feed.end <= timer.start:
+                candidates.append(timer)
+            case .completed, .deleted:
+                // A later historical correction must not restart this timer.
+                write(id: timer.id, value: .parked(timer), at: timer.sideStart)
+            case .active, .parked: break
+            }
+        }
+        candidates.sort {
             if $0.start != $1.start { return $0.start < $1.start }
             return $0.id.uuidString < $1.id.uuidString
         }
@@ -259,10 +294,14 @@ struct FeedHistory: Codable, Equatable, Sendable {
         guard !candidates.isEmpty else { return }
         let lastFinish = records.values.compactMap { $0.feed?.end }.max()
         for timer in candidates {
-            if activeID == nil, lastFinish.map({ $0 <= timer.start }) ?? true {
-                activeID = timer.id
-            } else {
+            if let lastFinish, lastFinish > timer.start {
                 write(id: timer.id, value: .parked(timer), at: timer.sideStart)
+            } else if let activeID {
+                write(id: timer.id, value: .parked(timer), at: timer.sideStart, waitingFor: activeID)
+            } else if records[timer.id]?.waitingFor != nil {
+                write(id: timer.id, value: .active(timer), at: timer.sideStart)
+            } else {
+                activeID = timer.id
             }
         }
     }
