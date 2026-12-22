@@ -56,27 +56,13 @@ enum FeedArchive {
 }
 
 extension TrackerState {
-    /// Alternate sides and contiguous boundaries are guaranteed by validation.
-    /// This key also recognises exact duplicates exported under a different ID.
-    private struct FeedKey: Hashable {
-        let first: Side?
-        let start: Date
-        let boundaries: [Date]
-
-        init(_ feed: Feed) {
-            first = feed.segments.first?.side
-            start = feed.start
-            boundaries = feed.segments.map(\.end)
-        }
-    }
-
     func newFeeds(in archive: [Feed], now: Date = Date()) throws -> [Feed] {
         guard !isSample else { throw FeedArchive.Failure.invalid }
         try FeedArchive.validate(archive, now: now)
-        var seen = Set(feeds.map(FeedKey.init))
+        var seen = Set(feeds.map(\.segments))
         return archive.filter { feed in
             // Deleted IDs have a mutation, so an old export cannot resurrect them.
-            feed.id != active?.id && mutationID(for: feed.id) == nil && seen.insert(FeedKey(feed)).inserted
+            feed.id != active?.id && mutationID(for: feed.id) == nil && seen.insert(feed.segments).inserted
         }
     }
 

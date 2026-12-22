@@ -57,8 +57,8 @@ struct TrackerState: Codable, Equatable, Sendable {
     private(set) var needsPrivacyChoice = false
     private var history = FeedHistory()
 
-    // Absent in installed personal snapshots, which retain their existing
-    // format. Only a separately opened exercise store initializes this field.
+    // Absent in installed personal snapshots. The exercise remains isolated
+    // even after an existing tracker opts in to personal cloud sync.
     private enum Exercise: String, Codable, Sendable { case generatedV1 }
     private let exercise: Exercise?
     var isSample: Bool { exercise != nil }
@@ -82,9 +82,15 @@ struct TrackerState: Codable, Equatable, Sendable {
         let history: FeedHistory
         let showLastOnWidget: Bool
         let needsPrivacyChoice: Bool
+        // Scoped to this invitation. Leaving before the last page discards
+        // only this request and returns the unchanged local history.
+        var mergeAfterPull: Bool?
     }
 
     private var personal: PersonalCopy?
+    // The owner's log can retain shared records after disconnect. Keep its
+    // Lock Screen privacy policy in effect even with no current connection.
+    private var hasPersonalCloudHistory: Bool?
     private var quarantine: [SyncBinding: [SyncRecord]] = [:]
     // Separate from the outbox. Unresolved alternatives must never be
     // automatically promoted to a feed or sent on an authorized rejoin.
@@ -92,6 +98,7 @@ struct TrackerState: Codable, Equatable, Sendable {
 
     var active: ActiveFeed? { history.active }
     var feeds: [Feed] { history.feeds }
+    var awaitingHistoryMerge: Bool { personal?.mergeAfterPull == true }
     var pendingChanges: [SyncRecord] { binding == nil ? [] : history.pendingChanges }
     var quarantinedChangeCount: Int {
         quarantine.values.reduce(0) { $0 + $1.count }
@@ -102,10 +109,13 @@ struct TrackerState: Codable, Equatable, Sendable {
     func mutationID(for feedID: UUID) -> UUID? { history.mutationID(for: feedID) }
 
     var allowsWidgetDetails: Bool { !needsPrivacyChoice && settings.showLastOnWidget }
-    var allowsActiveDetails: Bool { (!isSample && binding?.shared != true) || allowsWidgetDetails }
+    var requiresActivePrivacy: Bool {
+        isSample || binding?.shared == true || hasPersonalCloudHistory == true
+    }
+    var allowsActiveDetails: Bool { !requiresActivePrivacy || allowsWidgetDetails }
 
     mutating func choosePrivacy(_ enabled: Bool) {
-        if isSample, needsPrivacyChoice || settings.showLastOnWidget != enabled { contentRevision = UUID() }
+        if needsPrivacyChoice || settings.showLastOnWidget != enabled { contentRevision = UUID() }
         needsPrivacyChoice = false
         settings.showLastOnWidget = enabled
     }
@@ -177,10 +187,16 @@ struct TrackerState: Codable, Equatable, Sendable {
             try history.delete(id, at: now)
         case let .settings(preferences):
             try preferences.validate()
-            if preferences.showLastOnWidget != settings.showLastOnWidget {
-                choosePrivacy(preferences.showLastOnWidget)
+            var updated = preferences
+            if requiresActivePrivacy && preferences.showLastOnWidget && !allowsWidgetDetails {
+                // An unrelated preference change must never count as explicit
+                // permission to expose a partner's data. Use choosePrivacy.
+                updated.showLastOnWidget = false
             }
-            settings = preferences
+            if updated.showLastOnWidget != settings.showLastOnWidget {
+                choosePrivacy(updated.showLastOnWidget)
+            }
+            settings = updated
             return
         }
         contentRevision = UUID()
@@ -213,6 +229,7 @@ struct TrackerState: Codable, Equatable, Sendable {
         guard ownerAccountID == nil || ownerAccountID == target.accountID else { throw TrackerError.accountChanged }
         if let binding {
             guard binding == target else { throw TrackerError.accountChanged }
+            if !syncEnabled { contentRevision = UUID() }
             syncEnabled = true
             return
         }
@@ -222,24 +239,30 @@ struct TrackerState: Codable, Equatable, Sendable {
             if let interrupted = quarantine[target] {
                 // Only an explicit rejoin of this exact zone can resume its queue.
                 try shared.resume(interrupted)
-                quarantine.removeValue(forKey: target)
             }
             if let drafts = quarantinedAlternatives?[target] {
                 try shared.restoreAlternatives(drafts)
-                quarantinedAlternatives?.removeValue(forKey: target)
             }
-            if includeLocal { shared.include(history) }
+            quarantine.removeValue(forKey: target)
+            quarantinedAlternatives?.removeValue(forKey: target)
+            let personalZone = target.zoneName == SyncBinding.personalZone
+            if includeLocal && !personalZone { shared.include(history) }
             personal = PersonalCopy(history: history, showLastOnWidget: settings.showLastOnWidget,
-                                    needsPrivacyChoice: needsPrivacyChoice)
+                                    needsPrivacyChoice: needsPrivacyChoice,
+                                    mergeAfterPull: personalZone && includeLocal && !feeds.isEmpty ? true : nil)
             history = shared
             settings.showLastOnWidget = false
             needsPrivacyChoice = true
-            contentRevision = UUID()
         } else {
             guard includeLocal || history.isEmpty else { throw TrackerError.historyChanged }
+            if target.zoneName == SyncBinding.personalZone && hasPersonalCloudHistory != true {
+                hasPersonalCloudHistory = true
+                settings.showLastOnWidget = false
+                needsPrivacyChoice = true
+            }
             history.requeueAll()
         }
-        if isSample { contentRevision = UUID() }
+        contentRevision = UUID()
         ownerAccountID = target.accountID
         binding = target
         syncEnabled = true
@@ -263,9 +286,8 @@ struct TrackerState: Codable, Equatable, Sendable {
             settings.showLastOnWidget = personal.showLastOnWidget
             needsPrivacyChoice = personal.needsPrivacyChoice
             self.personal = nil
-            contentRevision = UUID()
         }
-        if isSample, binding != nil { contentRevision = UUID() }
+        if binding != nil { contentRevision = UUID() }
         binding = nil
         syncEnabled = false
         lastSync = nil
@@ -280,11 +302,19 @@ struct TrackerState: Codable, Equatable, Sendable {
 
     /// Only apply an entire valid batch. A delayed response may arrive after
     /// revocation, a change of account, or pausing synchronization.
-    mutating func merge(_ rows: [SyncRecord], for source: SyncBinding) throws {
+    mutating func merge(_ rows: [SyncRecord], for source: SyncBinding, lastPage: Bool = false) throws {
         guard syncEnabled, source == binding else { throw TrackerError.accountChanged }
         var updated = history
         try checkDomain(source)
-        if try updated.merge(rows, samples: isSample) { contentRevision = UUID() }
+        let changed = try updated.merge(rows, samples: isSample)
+        if lastPage, awaitingHistoryMerge, let local = personal?.history {
+            guard source.shared, source.zoneName == SyncBinding.personalZone else { throw TrackerError.invalidSync }
+            updated.includePersonalFeeds(local)
+            personal?.mergeAfterPull = nil
+            contentRevision = UUID()
+        } else if changed {
+            contentRevision = UUID()
+        }
         history = updated
     }
 
@@ -309,6 +339,12 @@ struct TrackerState: Codable, Equatable, Sendable {
         if let binding {
             try checkDomain(binding)
             guard binding.accountID == ownerAccountID else { throw TrackerError.accountChanged }
+        }
+        if awaitingHistoryMerge {
+            guard binding?.zoneName == SyncBinding.personalZone else { throw TrackerError.invalidSync }
+        }
+        if hasPersonalCloudHistory == true {
+            guard !isSample, ownerAccountID != nil else { throw TrackerError.invalidSync }
         }
         for grouped in [quarantine, quarantinedAlternatives ?? [:]] {
             for (target, rows) in grouped {

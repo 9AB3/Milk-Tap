@@ -3,6 +3,8 @@ import Foundation
 /// All exchange operations require the exact account and zone that started them.
 /// This identity is local metadata and never part of a session's cloud payload.
 struct SyncBinding: Codable, Hashable, Sendable {
+    static let personalZone = "MilkTapPersonalV1"
+
     let accountID: String
     let zoneName: String
     let ownerName: String
@@ -266,6 +268,28 @@ struct FeedHistory: Codable, Equatable, Sendable {
     mutating func include(_ source: FeedHistory) {
         for feed in source.feeds where records[feed.id] == nil {
             save(feed, at: feed.end, sample: source.records[feed.id]?.sample)
+        }
+    }
+
+    /// The participant has consented to copying completed feeds. Wait for all
+    /// pages of the shared history before deciding which copies are new. A
+    /// private deletion, former edit chain or pending timer must stay private.
+    mutating func includePersonalFeeds(_ source: FeedHistory) {
+        var known = Set(feeds.map(\.segments))
+        let running = activeID.flatMap { records[$0] }
+        for feed in source.feeds {
+            guard records[feed.id]?.value != .deleted, known.insert(feed.segments).inserted else { continue }
+            let overlap = running?.timer.map { feed.end > $0.start } ?? false
+            if let existing = records[feed.id] ?? (overlap ? running : nil) {
+                // The same identifier can be present in both histories after
+                // an earlier import or rejoin. Never close a running session
+                // or replace the other person's edit with a private version.
+                guard !alternatives.values.contains(where: { $0.feed == feed }) else { continue }
+                let draft = SyncRecord(id: feed.id, value: .completed(feed), modifiedAt: feed.end)
+                preserve(draft, against: existing)
+            } else {
+                save(feed, at: feed.end)
+            }
         }
     }
 

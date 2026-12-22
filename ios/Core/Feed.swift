@@ -6,7 +6,7 @@ enum Side: String, Codable, CaseIterable, Sendable {
     var opposite: Side { self == .left ? .right : .left }
 }
 
-struct Segment: Codable, Equatable, Sendable {
+struct Segment: Codable, Hashable, Sendable {
     var side: Side
     var start: Date
     var end: Date
