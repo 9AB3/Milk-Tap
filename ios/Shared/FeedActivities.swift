@@ -88,6 +88,7 @@ actor FeedActivities {
     /// Enqueue through suspension points too. A stop can arrive while a
     /// previous request is still starting or switching an activity.
     func reconcile(_ store: TrackerStore, starting requestedID: UUID? = nil) async {
+        guard !store.samples else { return }
         let previous = tail
         let task = Task {
             await previous?.value

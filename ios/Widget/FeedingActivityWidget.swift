@@ -190,7 +190,7 @@ private struct FeedActions: View {
     }
 }
 
-private enum FeedPalette {
+enum FeedPalette {
     static let surface = adaptive(0xFAF7EF, 0x151A17)
     static let ink = adaptive(0x22392F, 0xF3EEE3)
     static let sage = adaptive(0x426851, 0xA0C8AD)

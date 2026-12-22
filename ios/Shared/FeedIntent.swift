@@ -16,6 +16,7 @@ enum FeedCommand: String, AppEnum {
 /// Private timestamps and sides never enter a timeline when hidden.
 struct FeedSurface: Sendable {
     let lab = SharedTracker.isCloudLab
+    private let personal: Bool
     let running: Bool
     let revision: UUID
     let side: Side?
@@ -24,6 +25,17 @@ struct FeedSurface: Sendable {
     let reminder: Date?
 
     init(_ state: TrackerState, now: Date = .now) {
+        personal = !state.isSample
+        guard personal else {
+            // An incorrectly routed sample must not appear in any ordinary
+            // widget or Control Centre button, even as an active/idle hint.
+            running = false
+            revision = UUID()
+            side = nil
+            start = nil
+            reminder = nil
+            return
+        }
         reminder = state.allowsWidgetDetails ? state.nextReminder(now: now) : nil
         if let active = state.active {
             running = true
@@ -43,7 +55,7 @@ struct FeedSurface: Sendable {
     var rightButton: FeedCommand { running ? .stop : .right }
 
     func allows(_ command: FeedCommand) -> Bool {
-        lab == SharedTracker.isCloudLab && command.startsFeed != running
+        personal && lab == SharedTracker.isCloudLab && command.startsFeed != running
     }
 
     func intent(_ command: FeedCommand) -> FeedIntent {
@@ -94,6 +106,7 @@ struct FeedIntent: LiveActivityIntent {
 
     @discardableResult
     func apply(to store: TrackerStore, at timestamp: Date) throws -> TrackerState? {
+        guard !store.samples else { return nil }
         var changed = false
         let result = try store.update { state in
             // Compare under the same cross-process lock as the mutation. The

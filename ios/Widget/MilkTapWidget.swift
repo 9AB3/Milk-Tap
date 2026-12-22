@@ -9,6 +9,10 @@ struct MilkTapWidgets: WidgetBundle {
         LeftPanel()
         RightPanel()
         FeedingActivityWidget()
+        #if MILKTAP_PRODUCTION_CLOUD
+        SampleWidget()
+        SampleActivityWidget()
+        #endif
         if #available(iOS 18.0, *) {
             StartLeftControl()
             StartRightControl()

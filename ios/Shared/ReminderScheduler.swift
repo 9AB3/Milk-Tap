@@ -78,6 +78,9 @@ actor ReminderScheduler {
     }
 
     func reconcile(_ store: TrackerStore) async throws {
+        // Sample reminders are a simulation. Never cancel or replace a
+        // personal alert in response to the fictional exercise.
+        guard !store.samples else { return }
         // The app and extension have separate actors. An overlapping writer can
         // arrive during a suspension, so check durable state after each request.
         var due = try store.read().nextReminder()

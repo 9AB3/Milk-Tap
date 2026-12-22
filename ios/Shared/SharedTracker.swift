@@ -1,10 +1,18 @@
 import Foundation
 import WidgetKit
 
+#if MILKTAP_CLOUD_LAB && (!DEBUG || MILKTAP_PRODUCTION_CLOUD)
+#error("The local CloudKit lab is available only in a separate Debug build.")
+#endif
+#if MILKTAP_PRODUCTION_CLOUD && DEBUG
+#error("Do not mix the production transport and DEBUG.")
+#endif
+
 enum SharedTracker {
-    static let widgetKind = "MilkTapTracker" // Preserve installed compact widgets.
+    static let widgetKind = "MilkTapTracker"
     static let leftPanelKind = "MilkTapTracker.Left"
     static let rightPanelKind = "MilkTapTracker.Right"
+    static let sampleWidgetKind = "MilkTapTracker.Samples"
 
     static var isCloudLab: Bool {
         #if DEBUG && MILKTAP_CLOUD_LAB
@@ -14,6 +22,27 @@ enum SharedTracker {
         #endif
     }
 
+    static var samplesAvailable: Bool {
+        #if MILKTAP_PRODUCTION_CLOUD
+        true
+        #elseif DEBUG && targetEnvironment(simulator) && !MILKTAP_CLOUD_LAB
+        // The UI test only opens a temporary sample store. It never changes
+        // the transport selected by the signed build.
+        simulationID != nil
+        #else
+        false
+        #endif
+    }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private static var simulationID: UUID? {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["MILK_TAP_SAMPLE_UI_TEST"] == "1",
+              let run = environment["MILK_TAP_UI_TEST"] else { return nil }
+        return UUID(uuidString: run)
+    }
+    #endif
+
     enum ConfigurationError: LocalizedError {
         case missingContainer
         var errorDescription: String? {
@@ -21,20 +50,39 @@ enum SharedTracker {
         }
     }
 
-    static func open() throws -> TrackerStore {
+    private static func directory() throws -> URL {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "MilkTapAppGroup") as? String,
               let directory = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)
         else { throw ConfigurationError.missingContainer }
+        return directory
+    }
+
+    // Installed personal widgets and ordinary controls always use this entry point.
+    static func open() throws -> TrackerStore {
         let fileName = isCloudLab ? "fictional-lab.json" : "tracker.json"
-        return TrackerStore(fileURL: directory.appendingPathComponent(fileName))
+        return try TrackerStore(fileURL: directory().appendingPathComponent(fileName))
+    }
+
+    static func openSamples() throws -> TrackerStore {
+        guard samplesAvailable else { throw ConfigurationError.missingContainer }
+        #if DEBUG && targetEnvironment(simulator)
+        if let simulationID {
+            return TrackerStore(fileURL: FileManager.default.temporaryDirectory
+                .appendingPathComponent(simulationID.uuidString)
+                .appendingPathComponent(SampleClock.fileName), samples: true)
+        }
+        #endif
+        return try TrackerStore(fileURL: directory().appendingPathComponent(SampleClock.fileName), samples: true)
+    }
+
+    static func refreshSamples() {
+        WidgetCenter.shared.reloadTimelines(ofKind: sampleWidgetKind)
     }
 
     static func refreshWidget() {
         for kind in [widgetKind, leftPanelKind, rightPanelKind] {
             WidgetCenter.shared.reloadTimelines(ofKind: kind)
         }
-        if #available(iOS 18.0, *) {
-            ControlCenter.shared.reloadAllControls()
-        }
+        if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
     }
 }

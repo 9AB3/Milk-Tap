@@ -24,6 +24,37 @@ final class ReminderTests: XCTestCase {
         XCTAssertTrue(request.content.userInfo.isEmpty)
     }
 
+    func testSampleRemindersOnlyPreviewAndNeverAffectPersonalDelivery() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TrackerStore(fileURL: directory.appendingPathComponent(SampleClock.fileName), samples: true)
+        let state = try store.update {
+            var options = $0.settings
+            options.remindersEnabled = true
+            options.anchor = .start
+            options.intervalMinutes = 180
+            try $0.apply(.settings(options))
+            try $0.apply(.start(.left))
+            let first = try XCTUnwrap($0.active?.revision)
+            try $0.apply(.switchSide(first))
+            let next = try XCTUnwrap($0.active?.revision)
+            try $0.apply(.stop(next))
+        }
+        XCTAssertEqual(state.sampleReminder.map(SampleClock.format), "05:00")
+        let delivery = InterruptingDelivery(store: store)
+        let scheduler = ReminderScheduler(delivery: delivery)
+        try await scheduler.reconcile(store)
+        let changed = try store.update {
+            var options = $0.settings
+            options.anchor = .end
+            try $0.apply(.settings(options))
+        }
+        XCTAssertEqual(changed.sampleReminder.map(SampleClock.format), "05:25")
+        try await scheduler.reconcile(store)
+        let calls = await delivery.dates
+        XCTAssertTrue(calls.isEmpty)
+    }
+
     func testWidgetStartDuringSchedulingCancelsStaleRequest() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
