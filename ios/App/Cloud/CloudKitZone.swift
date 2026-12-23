@@ -42,6 +42,7 @@ struct CloudKitZone: ZoneTransport {
     init(container: CKContainer, binding: SyncBinding, store: TrackerStore) throws {
         let config = CloudConfiguration.current
         try config.authorize(store, binding: binding)
+        try SharingValidation.owner(of: binding)
         guard container.containerIdentifier == CloudConfiguration.containerID else { throw CloudFailure.ineligible }
         self.configuration = config
         self.container = container
@@ -72,19 +73,18 @@ struct CloudKitZone: ZoneTransport {
 
     // A shared zone is never created from the participant's phone.
     @discardableResult
-    func ensurePrivateZone(allowCreation: Bool) async throws -> Bool {
+    func ensurePrivateZone(allowCreation: Bool) async throws -> CKRecordZone {
         guard !binding.shared else { throw CloudFailure.interrupted }
+        let recordZone: CKRecordZone
         do {
-            let recordZone = try await db.recordZone(for: zone)
-            guard let reference = recordZone.share else { return false }
-            guard reference.recordID == shareID else { throw InvitationProblem.invalidShare }
-            return true
+            recordZone = try await db.recordZone(for: zone)
         } catch let error as CKError where [.zoneNotFound, .unknownItem, .userDeletedZone].contains(error.code) {
             guard allowCreation else { throw CloudFailure.privateZoneMissing }
             try await verifyAccount()
-            _ = try await db.save(CKRecordZone(zoneID: zone))
-            return false
+            recordZone = try await db.save(CKRecordZone(zoneID: zone))
         }
+        try SharingValidation.zone(recordZone.zoneID, expected: zone, reference: recordZone.share?.recordID)
+        return recordZone
     }
 
     func subscribe() async throws {
@@ -149,9 +149,10 @@ struct CloudKitZone: ZoneTransport {
         try Task.checkCancellation()
         let result = try await db.modifyRecords(saving: records, deleting: [],
                                                 savePolicy: .ifServerRecordUnchanged, atomically: true)
-        for record in records {
-            guard let saved = result.saveResults[record.recordID] else { throw CloudFailure.invalidRecord }
-            _ = try saved.get()
+        do {
+            try CloudWrites.checked(result.saveResults, for: records)
+        } catch {
+            throw ZoneWriteFailure(cause: error, record: CloudWrites.recordType(in: records, results: result.saveResults))
         }
     }
 
@@ -277,10 +278,15 @@ struct ZoneExchange {
     }
 
     static func isCollision(_ error: Error) -> Bool {
+        if let write = error as? ZoneWriteFailure { return isCollision(write.cause) }
         if case CloudFailure.conflict = error { return true }
         guard let ck = error as? CKError else { return false }
-        if [.serverRecordChanged, .batchRequestFailed].contains(ck.code) { return true }
-        return ck.partialErrorsByItemID?.values.contains(where: isCollision) == true
+        if ck.code == .serverRecordChanged { return true }
+        // A rollback is a consequence, not evidence of a colliding writer.
+        // Never retry an entire batch on a schema or permission failure.
+        guard ck.code == .partialFailure, let errors = ck.partialErrorsByItemID else { return false }
+        let causes = errors.values.filter { ($0 as? CKError)?.code != .batchRequestFailed }
+        return !causes.isEmpty && causes.allSatisfy(isCollision)
     }
 
     func exchange(changed: @MainActor () -> Void) async throws {

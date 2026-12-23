@@ -42,6 +42,8 @@ struct InvitationState {
     private(set) var partner: PartnerInfo?
     private(set) var stage: InvitationStage?
     private(set) var failure: InvitationFailure?
+    private(set) var waitingForPartner = false
+    private(set) var checkResult: String?
     private var passiveWarning = false
     var delivery: InvitationDelivery?
 
@@ -54,6 +56,7 @@ struct InvitationState {
 
     mutating func begin(_ step: InvitationStage) {
         stage = step
+        checkResult = nil
         passiveWarning = false
         delivery = nil
         failure = nil
@@ -65,6 +68,11 @@ struct InvitationState {
         failure = InvitationFailure(error, stage: step)
     }
 
+    mutating func failedCheck(original: InvitationFailure, result: String) {
+        fail(original, at: original.stage)
+        checkResult = result
+    }
+
     mutating func observe(_ info: PartnerInfo) {
         // A URL-less projection of the same revision cannot invalidate a
         // validated link. Never transfer a link across share revisions.
@@ -73,7 +81,11 @@ struct InvitationState {
             failure = nil
             passiveWarning = false
         }
-        if info.accepted || partner?.shareTag != info.shareTag { delivery = nil }
+        if info.accepted || partner?.shareTag != info.shareTag {
+            delivery = nil
+            waitingForPartner = false
+            checkResult = nil
+        }
         partner = info
     }
 
@@ -81,12 +93,23 @@ struct InvitationState {
         observe(info)
         stage = nil
         failure = nil
+        checkResult = nil
         if present { send() }
     }
 
     mutating func clearAccess() {
         partner = nil
         delivery = nil
+        waitingForPartner = false
+        checkResult = nil
+    }
+
+    // iOS reports completion of an activity, never receipt by the partner.
+    // A callback from an old sheet cannot update a replacement invitation.
+    mutating func completeDelivery(id: UUID, completed: Bool) {
+        guard delivery?.id == id else { return }
+        delivery = nil
+        if completed && partner?.invitationURL != nil { waitingForPartner = true }
     }
 
     mutating func send() {
@@ -128,15 +151,20 @@ struct OwnerInvitation {
         guard !identity.isOwner else { throw InvitationProblem.myself }
         guard identity.hasAccount else { throw InvitationProblem.notFound }
         try Task.checkCancellation()
-        progress(.save)
-        try await transport.verify()
+        do { try await transport.verify() }
+        catch {
+            progress(.account)
+            throw error
+        }
         try Task.checkCancellation()
+        progress(.save)
         let saved: PartnerInfo?
         do {
             saved = try await transport.save()
         } catch where InvitationFailure.isExistingShare(error) {
             progress(.recover)
             if let existing = try await recover(expectShare: true) { observed(existing) }
+            progress(.save)
             throw error
         }
         try Task.checkCancellation()

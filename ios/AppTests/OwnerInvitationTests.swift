@@ -9,6 +9,49 @@ final class OwnerInvitationTests: XCTestCase {
                                       url: URL(string: "https://www.icloud.com/share/fixture"))
     private let partial = PartnerInfo(shareTag: "one", name: nil, accepted: false, url: nil)
 
+    func testActivityCompletionIsScopedToTheCurrentPendingShare() throws {
+        var state = InvitationState()
+        state.finish(pending, present: true)
+        let first = try XCTUnwrap(state.delivery)
+        XCTAssertFalse(state.waitingForPartner)
+        state.completeDelivery(id: first.id, completed: false)
+        XCTAssertFalse(state.waitingForPartner)
+        XCTAssertEqual(state.partner, pending)
+        state.send()
+        let retry = try XCTUnwrap(state.delivery)
+        state.completeDelivery(id: first.id, completed: true)
+        XCTAssertEqual(state.delivery?.id, retry.id)
+        XCTAssertFalse(state.waitingForPartner)
+        state.completeDelivery(id: retry.id, completed: true)
+        state.observe(pending)
+        XCTAssertTrue(state.waitingForPartner)
+        XCTAssertEqual(state.status, .pending)
+        XCTAssertNil(state.delivery)
+        state.send()
+        let previous = try XCTUnwrap(state.delivery)
+        state.observe(PartnerInfo(shareTag: "different", name: nil, accepted: false, url: pending.url))
+        state.completeDelivery(id: previous.id, completed: true)
+        XCTAssertFalse(state.waitingForPartner)
+        state.observe(PartnerInfo(shareTag: "accepted", name: nil, accepted: true, url: nil))
+        XCTAssertEqual(state.status, .connected)
+        XCTAssertNil(state.delivery)
+    }
+
+    @MainActor
+    func testFinalAccountRecheckCannotBeReportedAsShareSave() async throws {
+        let service = InvitationService()
+        service.recheckError = NSError(domain: CKErrorDomain, code: CKError.Code.invalidArguments.rawValue)
+        do {
+            _ = try await service.create()
+            XCTFail("A failed account check must prevent submission")
+        } catch {
+            XCTAssertEqual((error as? CKError)?.code, .invalidArguments)
+            XCTAssertEqual(service.stages.last, .account)
+            XCTAssertFalse(service.stages.contains(.save))
+            XCTAssertEqual(service.writes, 0)
+        }
+    }
+
     @MainActor
     func testUsableSavedShareIsReturnedWithoutRefetchAndCanBeSentAgain() async throws {
         let service = InvitationService()
@@ -217,6 +260,7 @@ final class InvitationService: OwnerInvitationTransport {
     var reads: [Result<PartnerInfo?, Error>] = [.success(nil)]
     var saved: Result<PartnerInfo?, Error> = .success(nil)
     var identity = InvitationIdentity(hasAccount: true, isOwner: false)
+    var recheckError: Error?
     var onCancel: ((String) throws -> Void)?
     private(set) var events: [Event] = []
     private(set) var observations: [PartnerInfo] = []
@@ -235,7 +279,10 @@ final class InvitationService: OwnerInvitationTransport {
                                    observed: { self.observations.append($0) })
     }
 
-    func verify() async throws { events.append(.verify) }
+    func verify() async throws {
+        events.append(.verify)
+        if events.contains(.lookup), let recheckError { throw recheckError }
+    }
 
     func read() async throws -> PartnerInfo? {
         events.append(.read)

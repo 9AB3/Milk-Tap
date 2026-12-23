@@ -17,7 +17,8 @@ struct InvitationPolicy {
               shareID.zoneID.zoneName == expectedZone, !expectedZone.isEmpty, publicPermission == .none,
               role == .privateUser, permission == .readWrite,
               status == .pending || status == .accepted,
-              let owner, !owner.isEmpty, owner != CKCurrentUserDefaultName
+              let owner, !owner.isEmpty, owner != CKCurrentUserDefaultName,
+              shareID.zoneID.ownerName == CKCurrentUserDefaultName || shareID.zoneID.ownerName == owner
         else { throw CloudFailure.invalidInvitation }
         return owner
     }
@@ -73,7 +74,8 @@ final class CloudKitInvitation: OwnerInvitationTransport {
     private let channel: CloudKitZone
     private var existing: CKShare?
     private var recipient: CKShare.Participant?
-    private var inspected = false
+    private var inspectedZone: CKRecordZone?
+    private var explicitCheck = false
 
     init(_ channel: CloudKitZone) {
         self.channel = channel
@@ -83,16 +85,24 @@ final class CloudKitInvitation: OwnerInvitationTransport {
         guard !channel.binding.shared else { throw InvitationProblem.existing }
         try await channel.verifyAccount()
         try channel.configuration.requireConsent(channel.store, binding: channel.binding)
+        explicitCheck = true
     }
 
     func read() async throws -> PartnerInfo? {
         guard !channel.binding.shared else { throw CloudFailure.ineligible }
-        let hasShare = try await channel.ensurePrivateZone(allowCreation: false)
+        let zone: CKRecordZone
+        do { zone = try await channel.ensurePrivateZone(allowCreation: false) }
+        catch CloudFailure.privateZoneMissing { throw CloudFailure.privateZoneMissing }
+        catch {
+            // Preserve retry hints on the ordinary sync path.
+            guard explicitCheck else { throw error }
+            throw InvitationFailure(error, stage: .zone, configuration: channel.configuration)
+        }
         let share = try await channel.readShare()
         try Task.checkCancellation()
-        if hasShare && share == nil { throw InvitationProblem.notReady }
+        if zone.share != nil && share == nil { throw InvitationProblem.notReady }
         existing = share
-        inspected = true
+        inspectedZone = zone
         guard let share else { return nil }
         if let info = try channel.partnerInfo(share, matching: recipient) { return info }
         guard let tag = share.recordChangeTag, !tag.isEmpty else { throw InvitationProblem.notReady }
@@ -100,37 +110,55 @@ final class CloudKitInvitation: OwnerInvitationTransport {
     }
 
     func lookup(_ contact: InvitationContact) async throws -> InvitationIdentity {
+        guard let inspectedZone else { throw InvitationProblem.invalidZone }
+        do { try SharingValidation.writable(inspectedZone.capabilities) }
+        catch { throw InvitationFailure(error, stage: .zone, configuration: channel.configuration) }
         let person: CKShare.Participant
         switch contact {
         case .email(let email): person = try await channel.container.shareParticipant(forEmailAddress: email)
         case .phone(let phone): person = try await channel.container.shareParticipant(forPhoneNumber: phone)
         }
-        recipient = person
-        // Apple can return a participant for a lookup with no iCloud account.
-        return InvitationIdentity(hasAccount: person.userIdentity.hasiCloudAccount,
-                                  isOwner: person.userIdentity.userRecordID?.recordName == channel.binding.accountID
-                                      || existing.map { person.isEqual($0.owner) } == true)
+        let identity = try SharingValidation.identity(
+            hasAccount: person.userIdentity.hasiCloudAccount, user: person.userIdentity.userRecordID?.recordName,
+            owner: channel.binding.accountID, matchesOwner: existing.map { person.isEqual($0.owner) } == true,
+            role: person.role
+        )
+        recipient = identity.hasAccount && !identity.isOwner ? person : nil
+        return identity
     }
 
     func save() async throws -> PartnerInfo? {
-        guard inspected, !channel.binding.shared, let recipient else { throw InvitationProblem.invalidShare }
+        guard let inspectedZone, !channel.binding.shared, let recipient else { throw InvitationProblem.invalidShare }
+        try SharingValidation.writable(inspectedZone.capabilities)
         let share = existing ?? CloudKitZone.makeInvitation(zone: channel.zone,
                                                            lab: channel.configuration == .developmentLab)
+        guard share.recordID == channel.shareID, share.publicPermission == .none else {
+            throw InvitationProblem.invalidConfiguration
+        }
         guard share.participants.allSatisfy({ $0.role == .owner || $0.acceptanceStatus == .removed })
         else { throw InvitationProblem.existing }
-        share.publicPermission = .none
+        // A reused private share already has the correct public permission.
+        // Changing publicPermission can remove pending participants.
+        if recipient.role == .unknown { recipient.role = .privateUser }
         recipient.permission = .readWrite
         share.addParticipant(recipient)
+        let guests = share.participants.filter { $0.role != .owner && $0.acceptanceStatus != .removed }
+        guard guests.count == 1, let guest = guests.first, guest.isEqual(recipient),
+              guest.role == .privateUser, guest.permission == .readWrite else {
+            throw InvitationProblem.invalidParticipant
+        }
         try channel.configuration.requireConsent(channel.store, binding: channel.binding)
         try Task.checkCancellation()
         let saved = try await channel.db.modifyRecords(saving: [share], deleting: [],
                                                        savePolicy: .ifServerRecordUnchanged, atomically: true)
         // A successful operation can contain a failed item. The server's
         // returned record carries its change tag, participants and URL.
-        guard let result = saved.saveResults[share.recordID] else { return nil }
-        guard let confirmed = try result.get() as? CKShare else { throw InvitationProblem.invalidShare }
+        guard let confirmed = try CloudWrites.savedShare(saved.saveResults, for: share) else { return nil }
+        try Task.checkCancellation()
+        try channel.configuration.requireConsent(channel.store, binding: channel.binding)
         do { return try channel.partnerInfo(confirmed, matching: recipient) }
         catch InvitationProblem.notReady { return nil }
+        catch { throw InvitationFailure(error, stage: .prepare, configuration: channel.configuration) }
     }
 
     func cancel(expectedTag: String) async throws {
@@ -140,6 +168,37 @@ final class CloudKitInvitation: OwnerInvitationTransport {
 }
 
 extension CloudKitZone {
+    /// Apple documents an existing hierarchy as one cause of invalidArguments
+    /// on a zone share. On explicit Check only, look for positive evidence
+    /// without fetching payloads, persisting a token or touching the outbox.
+    func hasSharedHierarchy() async throws -> Bool {
+        guard !binding.shared else { throw CloudFailure.ineligible }
+        var token: CKServerChangeToken?
+        for _ in 0..<4 {
+            try await verifyAccount()
+            try configuration.requireConsent(store, binding: binding)
+            let page = try await db.recordZoneChanges(inZoneWith: zone, since: token,
+                                                      desiredKeys: [], resultsLimit: 200)
+            for result in page.modificationResultsByID.values {
+                let record = try result.get().record
+                let candidate = record is CKShare ? record.recordID : record.share?.recordID
+                guard let candidate, SharingValidation.hierarchy(candidate, zone: zone) else { continue }
+                // A historical change can describe a share that no longer exists.
+                let current = try await db.records(for: [candidate], desiredKeys: [])
+                if let item = current[candidate], let live = try? item.get(), live is CKShare,
+                   live.recordID == candidate {
+                    try await verifyAccount()
+                    try configuration.requireConsent(store, binding: binding)
+                    return true
+                }
+                return false
+            }
+            if !page.moreComing { break }
+            token = page.changeToken
+        }
+        return false
+    }
+
     fileprivate func readShare() async throws -> CKShare? {
         do {
             guard let share = try await db.record(for: shareID) as? CKShare else { throw CloudFailure.invalidRecord }
@@ -182,22 +241,22 @@ extension CloudKitZone {
         }
         let other: CKShare.Participant
         if binding.shared {
-            guard let me = share.currentUserParticipant, me.role == .privateUser,
+            guard let me = share.currentUserParticipant, let guest = guests.first, guest.isEqual(me),
+                  guest.role == .privateUser, guest.permission == .readWrite, guest.acceptanceStatus == .accepted,
+                  me.role == .privateUser,
                   me.permission == .readWrite, me.acceptanceStatus == .accepted
             else { throw CloudFailure.removed }
+            if let name = share.owner.userIdentity.userRecordID?.recordName,
+               name != binding.ownerName { throw CloudFailure.removed }
             other = share.owner
         } else {
             guard let person = guests.first else {
                 if expected != nil || share.participants.isEmpty { throw InvitationProblem.notReady }
                 return nil
             }
-            if person.role == .unknown || person.acceptanceStatus == .unknown || person.permission == .unknown {
-                throw InvitationProblem.notReady
-            }
-            guard person.role == .privateUser, person.permission == .readWrite,
-                  person.acceptanceStatus == .pending || person.acceptanceStatus == .accepted
-            else { throw InvitationProblem.invalidShare }
-            if let expected, !person.isEqual(expected) { throw InvitationProblem.existing }
+            try SharingValidation.recipient(role: person.role, permission: person.permission,
+                                            status: person.acceptanceStatus,
+                                            matches: expected.map { person.isEqual($0) } ?? true)
             other = person
         }
         let name = other.userIdentity.nameComponents.flatMap {
@@ -205,7 +264,7 @@ extension CloudKitZone {
             return value.isEmpty ? nil : value
         }
         guard let tag = share.recordChangeTag, !tag.isEmpty else { throw InvitationProblem.notReady }
-        let accepted = other.acceptanceStatus == .accepted
+        let accepted = binding.shared || other.acceptanceStatus == .accepted
         let link = !binding.shared && !accepted ? share.url : nil
         if let link, InvitationPolicy.privateURL(link.absoluteString) == nil { throw InvitationProblem.invalidShare }
         return PartnerInfo(shareTag: tag, name: name, accepted: accepted, url: link)

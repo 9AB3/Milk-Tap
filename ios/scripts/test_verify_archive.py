@@ -258,6 +258,47 @@ class DistributionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.verify(path)
 
+    def test_both_products_require_native_invitation_handling_in_the_same_container(self):
+        path = self.app / "Info.plist"
+        host = gate.read_plist(path)
+        # Check against the deployed identifier independently of the verifier's constants.
+        self.assertEqual(host["MilkTapCloudContainer"], "iCloud.com.spectatore.MilkTap")
+        self.assertIs(host["CKSharingSupported"], True)
+        for key, value, reason in (
+            ("CKSharingSupported", None, "invitation handling missing"),
+            ("CKSharingSupported", "true", "invitation handling missing"),
+            ("MilkTapCloudContainer", "iCloud.com.spectatore.milktap", "Unexpected CloudKit container"),
+        ):
+            changed = host.copy()
+            if value is None:
+                del changed[key]
+            else:
+                changed[key] = value
+            path.write_bytes(plistlib.dumps(changed))
+            for artifact in (self.archive, self.package()):
+                with self.subTest(artifact=artifact.suffix, key=key, value=value):
+                    with self.assertRaisesRegex(ValueError, reason):
+                        self.verify(artifact)
+
+    def test_broad_profile_never_relaxes_signed_sharing_entitlements(self):
+        # A profile may authorize more than the app actually uses. Both
+        # signatures must still select only the production Milk Tap container.
+        allowed = self.profiles[self.app.name]["Entitlements"]
+        allowed[gate.ENVIRONMENT] = ["Development", "Production"]
+        allowed[gate.CONTAINERS] = [gate.CONTAINER, "iCloud.example.extra"]
+        for artifact in (self.archive, self.package()):
+            self.verify(artifact)
+            for key, value in (
+                (gate.ENVIRONMENT, "Development"),
+                (gate.ENVIRONMENT, ["Production"]),
+                (gate.CONTAINERS, allowed[gate.CONTAINERS]),
+                (gate.CONTAINERS, ["iCloud.example.extra"]),
+            ):
+                with self.subTest(artifact=artifact.suffix, key=key, value=value):
+                    with patch.dict(self.signatures[self.app.name], {key: value}):
+                        with self.assertRaisesRegex(ValueError, "Wrong or missing signed entitlement"):
+                            self.verify(artifact)
+
     def test_explicit_offline_archive(self):
         info = gate.read_plist(self.app / "Info.plist")
         info["MilkTapCloudMode"] = "offline"

@@ -24,7 +24,7 @@ final class InvitationFailureTests: XCTestCase {
 
     func testEveryStageHasAnActionableSafeFallbackAndKeepsItsStage() {
         let error = NSError(domain: "untrusted", code: 864209)
-        for stage in [InvitationStage.queued, .account, .lookup, .save, .prepare, .recover, .cancel, .accept] {
+        for stage in [InvitationStage.queued, .account, .zone, .lookup, .save, .prepare, .recover, .cancel, .accept, .sync] {
             let failure = InvitationFailure(error, stage: stage)
             XCTAssertFalse(failure.message.isEmpty)
             XCTAssertEqual(failure.stage, stage)
@@ -95,5 +95,148 @@ final class InvitationFailureTests: XCTestCase {
             XCTAssertTrue(failure.message.contains(advice))
             XCTAssertFalse(failure.details.contains("CKError"))
         }
+    }
+
+    func testProductionInvalidArgumentsWithoutEvidenceRemainsUnexplained() {
+        let error = cloud(.invalidArguments, info: [
+            NSLocalizedDescriptionKey: "Rejected cloudkit.share, no reason supplied",
+            "Unverified": "Did not find record type: cloudkit.share"
+        ])
+        let failure = InvitationFailure(error, stage: .save, configuration: .productionPersonal)
+        for item in ["Stage · Create invitation", "Environment · Production", "Database · Private",
+                     "Record type · cloudkit.share", "CKError 12 (invalidArguments)", "Unknown CloudKit rejection"] {
+            XCTAssertTrue(failure.details.contains(item))
+        }
+        XCTAssertTrue(failure.isUnexplainedInvalidArguments)
+        XCTAssertFalse(failure.details.contains("Missing"))
+        XCTAssertFalse(failure.details.contains("hierarchy"))
+        XCTAssertFalse(InvitationFailure(error, stage: .lookup).isUnexplainedInvalidArguments)
+        XCTAssertFalse(InvitationFailure(error, stage: .sync, record: .head).isUnexplainedInvalidArguments)
+
+        let verified = failure.withHierarchyConflict()
+        XCTAssertTrue(verified.details.hasPrefix(failure.details))
+        XCTAssertTrue(verified.details.contains("Existing shared hierarchy"))
+        XCTAssertFalse(verified.isUnexplainedInvalidArguments)
+        XCTAssertEqual(verified.withHierarchyConflict(), verified)
+
+        let explicit = cloud(.invalidArguments, info: [
+            NSLocalizedFailureReasonErrorKey: "Record zone contains one or more shared hierarchies."
+        ])
+        let conflict = InvitationFailure(explicit, stage: .save, configuration: .productionPersonal)
+        XCTAssertTrue(conflict.details.contains("Existing shared hierarchy"))
+        XCTAssertFalse(conflict.isUnexplainedInvalidArguments)
+    }
+
+    func testNestedProductionShareTypeFailureRetainsCodesOnly() {
+        let secret = "person@example.org https://icloud.com/share/link.private 000111222 private-feed"
+        for signature in ["Did not find record type: cloudkit.share",
+                          "Cannot create new type 'cloudkit.share' in production schema"] {
+            let internalError = NSError(domain: "CKInternalErrorDomain", code: 2006, userInfo: [
+                NSLocalizedFailureReasonErrorKey: signature, NSDebugDescriptionErrorKey: secret
+            ])
+            let invalid = cloud(.invalidArguments, info: [NSUnderlyingErrorKey: internalError])
+            let partial = cloud(.partialFailure, info: [
+                CKPartialErrorsByItemIDKey: [secret: invalid, "another": cloud(.batchRequestFailed)],
+                NSLocalizedDescriptionKey: secret
+            ])
+            let root = cloud(.serverRejectedRequest, info: [NSMultipleUnderlyingErrorsKey: [partial]])
+            let failure = InvitationFailure(root, stage: .save, configuration: .productionPersonal)
+            for item in ["serverRejectedRequest", "partialFailure", "invalidArguments",
+                         "CKInternalError 2006", "Missing cloudkit.share record type"] {
+                XCTAssertTrue(failure.details.contains(item))
+            }
+            XCTAssertFalse(failure.isUnexplainedInvalidArguments)
+            XCTAssertEqual(failure.withHierarchyConflict(), failure)
+            for raw in secret.split(separator: " ") {
+                XCTAssertFalse(String(reflecting: failure).contains(raw))
+            }
+        }
+    }
+
+    func testUnexpectedSourcesAndUnrelatedTypesDoNotDiagnoseSharingSchema() {
+        let nonCloud = NSError(domain: "sender-address", code: 2006, userInfo: [
+            NSLocalizedDescriptionKey: "Did not find record type: cloudkit.share"
+        ])
+        let cases = [nonCloud, cloud(.invalidArguments, info: [NSUnderlyingErrorKey: nonCloud]),
+                     cloud(.invalidArguments, info: [NSLocalizedDescriptionKey: "cloudkit.share not found"]),
+                     cloud(.invalidArguments, info: [NSLocalizedDescriptionKey: "Did not find record type: personal.contact"]),
+                     cloud(.invalidArguments, info: [NSLocalizedDescriptionKey: "Did not find record type: cloudkit.share@example.org"])]
+        for error in cases {
+            let failure = InvitationFailure(error, stage: .save, configuration: .productionPersonal)
+            for text in ["Missing", "personal.contact", "example.org", "sender-address", "2006"] {
+                XCTAssertFalse(failure.details.contains(text))
+            }
+        }
+    }
+
+    func testSyncDiagnosisUsesActualEnvironmentDatabaseAndRecordType() {
+        let error = cloud(.serverRejectedRequest, info: [
+            NSLocalizedDescriptionKey: "Did not find record type: MilkTapFeedingDay"
+        ])
+        let failure = InvitationFailure(error, stage: .sync, configuration: .productionPersonal,
+                                        scope: .sharedDatabase, record: .feedingDay)
+        for item in ["Missing production schema", "Database · Shared", "Record type · MilkTapFeedingDay"] {
+            XCTAssertTrue(failure.details.contains(item))
+        }
+        XCTAssertFalse(failure.details.contains("cloudkit.share"))
+        let lab = InvitationFailure(error, stage: .sync, configuration: .developmentLab,
+                                    scope: .privateDatabase, record: .feedingDay)
+        XCTAssertTrue(lab.details.contains("Development"))
+        XCTAssertFalse(lab.details.localizedCaseInsensitiveContains("production"))
+        let offline = InvitationFailure(InvitationProblem.configuration, stage: .account, configuration: .offline)
+        XCTAssertTrue(offline.details.contains("Offline"))
+        XCTAssertFalse(offline.details.contains("Record type"))
+        let accepted = InvitationFailure(cloud(.permissionFailure), stage: .accept)
+        XCTAssertTrue(accepted.details.contains("Database · Shared"))
+        XCTAssertTrue(accepted.details.contains("Permission failure"))
+    }
+
+    func testConnectionAndAccountDiagnosticsDoNotExposeUnderlyingURLs() {
+        let urlError = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                               userInfo: [NSURLErrorFailingURLStringErrorKey: "https://icloud.com/share/private-token"])
+        let network = cloud(.serverRejectedRequest, info: [NSUnderlyingErrorKey: urlError])
+        let interrupted = InvitationFailure(network, stage: .save)
+        XCTAssertTrue(interrupted.details.contains("URLError -1001"))
+        XCTAssertTrue(interrupted.details.contains("Network failure"))
+        XCTAssertFalse(String(reflecting: interrupted).contains("private-token"))
+        for (code, reason) in [(CKError.Code.missingEntitlement, "Missing CloudKit entitlement"),
+                               (.badContainer, "Unknown or unauthorised container"),
+                               (.notAuthenticated, "iCloud account unavailable"),
+                               (.serverRecordChanged, "Existing share conflict"),
+                               (.participantMayNeedVerification, "Participant verification required")] {
+            XCTAssertTrue(InvitationFailure(cloud(code), stage: .save).details.contains(reason))
+        }
+    }
+
+    func testZoneAndShareValidationAreDistinctFromCloudKitRejections() {
+        for (problem, reason) in [(InvitationProblem.incorrectOwner, "Incorrect record owner"),
+                                  (.invalidZone, "Invalid record zone"),
+                                  (.sharingUnsupported, "Zone-wide sharing unavailable"),
+                                  (.invalidParticipant, "Invalid participant"),
+                                  (.invalidConfiguration, "Invalid share configuration"),
+                                  (.hierarchyConflict, "Existing shared hierarchy")] {
+            let failure = InvitationFailure(problem, stage: .zone)
+            XCTAssertTrue(failure.details.contains(reason))
+            XCTAssertFalse(failure.details.contains("CKError"))
+        }
+    }
+
+    func testFullSessionBatchHasStableSafeDiagnosticsAndBoundedDepth() {
+        var records = [String: NSError]()
+        for index in 0..<80 { records["secret-\(index)"] = cloud(.batchRequestFailed) }
+        records["secret-head"] = cloud(.permissionFailure)
+        func read(_ records: [String: NSError]) -> InvitationFailure {
+            let root = cloud(.partialFailure, info: [CKPartialErrorsByItemIDKey: records])
+            return InvitationFailure(root, stage: .sync)
+        }
+        let failure = read(records)
+        XCTAssertEqual(failure, read(Dictionary(uniqueKeysWithValues: records.reversed())))
+        XCTAssertTrue(failure.details.contains("Permission failure"))
+        XCTAssertFalse(failure.details.contains("secret-"))
+        var deep = cloud(.permissionFailure)
+        for _ in 0..<50 { deep = cloud(.partialFailure, info: [NSUnderlyingErrorKey: deep]) }
+        let bounded = InvitationFailure(deep, stage: .save)
+        XCTAssertTrue(bounded.details.contains("Additional errors omitted"))
+        XCTAssertFalse(bounded.details.contains("Permission failure"))
     }
 }

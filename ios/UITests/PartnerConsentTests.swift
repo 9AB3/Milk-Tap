@@ -71,6 +71,14 @@ final class PartnerConsentTests: XCTestCase {
         XCTAssertEqual(contact.value as? String, address)
         XCTAssertTrue(app.buttons["Technical details"].firstMatch.exists)
         XCTAssertFalse(app.staticTexts["Up to date on this iPhone"].exists)
+        let details = app.buttons["Technical details"].firstMatch
+        if !details.isHittable { app.swipeDown() }
+        details.tap()
+        let copy = app.buttons["Copy technical details"].firstMatch
+        if !copy.waitForExistence(timeout: 4) || !copy.isHittable { app.swipeUp() }
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        copy.tap()
+        XCTAssertTrue(app.staticTexts["Details copied on this iPhone for five minutes."].waitForExistence(timeout: 5))
         #else
         throw XCTSkip("Only a disposable Simulator history may be used.")
         #endif

@@ -10,6 +10,7 @@ final class CloudCoordinator: ObservableObject {
     @Published private(set) var confirmedSync: Date?
     @Published private(set) var backgroundIssue: String?
     @Published private(set) var feedingDayIssue: String?
+    @Published private(set) var syncFailure: InvitationFailure?
     let store: TrackerStore
 
     let configuration: CloudConfiguration
@@ -113,7 +114,11 @@ final class CloudCoordinator: ObservableObject {
                 switch operation {
                 case .invitation(let id):
                     if self.invitationID == id {
-                        self.invitation.fail(error, at: self.invitation.stage ?? .account)
+                        let stage = self.invitation.stage ?? .account
+                        let leaving = stage == .cancel && (try? self.store.read().binding?.shared) == true
+                        let failure = InvitationFailure(error, stage: stage, configuration: self.configuration,
+                                                        scope: leaving ? .sharedDatabase : nil)
+                        self.invitation.fail(failure, at: stage)
                         self.handleIdentityError(error)
                     }
                 case .acceptance:
@@ -215,6 +220,7 @@ final class CloudCoordinator: ObservableObject {
             confirmedSync = nil
             missingZone = false
             feedingDayIssue = nil
+            syncFailure = nil
             issue = reason
         } catch { issue = error.localizedDescription }
         onChange?()
@@ -225,24 +231,35 @@ final class CloudCoordinator: ObservableObject {
         return try CloudKitZone(container: container, binding: binding, store: store)
     }
 
-    private func synchronize() async throws {
+    private func synchronize(afterAccepting accepted: SyncBinding? = nil) async throws {
         let zone = try channel()
+        guard accepted == nil || accepted == zone.binding else { throw CloudFailure.interrupted }
         try await zone.verifyAccount()
         if zone.binding.shared {
-            guard let other = try await zone.partner() else { throw CloudFailure.removed }
-            try Task.checkCancellation()
-            invitation.observe(other)
+            // The first pull immediately follows acceptedPartner() on this
+            // exact binding. Do not repeat the just-confirmed membership read.
+            if accepted == nil {
+                guard let other = try await zone.partner() else { throw CloudFailure.removed }
+                try Task.checkCancellation()
+                invitation.observe(other)
+            }
         } else {
             try await recoverOwner(OwnerInvitation(transport: CloudKitInvitation(zone)))
         }
         try Task.checkCancellation()
         missingZone = false
         let current = try store.read()
-        guard current.binding == zone.binding, current.syncEnabled else { return }
+        guard current.binding == zone.binding, current.syncEnabled else {
+            if accepted != nil { throw CloudFailure.interrupted }
+            return
+        }
         UIApplication.shared.registerForRemoteNotifications()
         await subscribeIfNeeded(zone.binding) { try await zone.subscribe() }
         let exchange = ZoneExchange(store: store, binding: zone.binding, transport: zone)
         try await exchange.exchange { [weak self] in self?.onChange?() }
+        try Task.checkCancellation()
+        syncFailure = nil
+        if acceptanceFailure?.stage == .sync { acceptanceFailure = nil }
         // Complete the feed exchange first. A missing preference schema or
         // an older owner must never roll back feeds or invitation delivery.
         var result = try store.read()
@@ -276,6 +293,7 @@ final class CloudCoordinator: ObservableObject {
                 feedingDayIssue = "Waiting for the owner’s feeding day. Ask them to update and open Milk Tap, then sync again."
             default:
                 feedingDayIssue = "The feeding day couldn’t sync. Your local setting is safe. Check iCloud and try Sync now."
+                syncFailure = syncDiagnostic(error, shared: exchange.binding.shared, record: .feedingDay)
             }
         }
     }
@@ -299,6 +317,7 @@ final class CloudCoordinator: ObservableObject {
         do {
             try store.update { $0.syncEnabled = false }
             issue = nil
+            syncFailure = nil
             onChange?()
         } catch { issue = error.localizedDescription }
     }
@@ -377,19 +396,42 @@ final class CloudCoordinator: ObservableObject {
     }
 
     func checkInvitation() {
+        checkInvitation(using: { try self.ownerInvitation() }, hasHierarchy: {
+            try await self.channel().hasSharedHierarchy()
+        })
+    }
+
+    func checkInvitation(using service: @escaping @MainActor () throws -> OwnerInvitation,
+                         hasHierarchy: @escaping @MainActor () async throws -> Bool) {
+        let original = invitation.failure
         submit(.recover) {
-            let client = try self.ownerInvitation()
-            try await client.transport.verify()
-            let info = try await client.recover(expectShare: true, confirmAbsence: true) {
-                if !Task.isCancelled { self.invitation.observe($0) }
+            do {
+                let client = try service()
+                try await client.transport.verify()
+                let info = try await client.recover(expectShare: true, confirmAbsence: true) {
+                    if !Task.isCancelled { self.invitation.observe($0) }
+                }
+                try Task.checkCancellation()
+                if let info {
+                    self.invitation.finish(info, present: false)
+                } else if let original, original.stage == .save, self.partner == nil {
+                    var failure = original
+                    if original.isUnexplainedInvalidArguments, try await hasHierarchy() {
+                        failure = original.withHierarchyConflict()
+                    }
+                    try Task.checkCancellation()
+                    self.invitation.failedCheck(original: failure, result: "No current invitation was found in iCloud.")
+                } else {
+                    self.invitation = InvitationState()
+                    self.invitation.fail(InvitationProblem.noInvitation, at: .recover)
+                }
+            } catch {
+                try Task.checkCancellation()
+                guard let original, original.stage == .save else { throw error }
+                let check = InvitationFailure(error, stage: .recover, configuration: self.configuration)
+                self.invitation.failedCheck(original: original, result: "Check incomplete. " + check.message)
+                self.handleIdentityError(error)
             }
-            try Task.checkCancellation()
-            guard let info else {
-                self.invitation = InvitationState()
-                self.invitation.fail(InvitationProblem.noInvitation, at: .recover)
-                return
-            }
-            self.invitation.finish(info, present: false)
         }
     }
 
@@ -400,6 +442,9 @@ final class CloudCoordinator: ObservableObject {
 
     func sendInvitation() { invitation.send() }
     func dismissDelivery() { invitation.delivery = nil }
+    func completeDelivery(id: UUID, completed: Bool) {
+        invitation.completeDelivery(id: id, completed: completed)
+    }
 
     // Refresh is read-only. A partial view or short-lived absence cannot
     // erase a just-confirmed invitation or overwrite a failed attempt.
@@ -455,8 +500,9 @@ final class CloudCoordinator: ObservableObject {
             }
             let owner = try invitation.map { try CloudKitZone.validate($0, container: container) }
             if snapshot.binding?.shared == true {
-                guard owner == snapshot.binding?.ownerName else { throw CloudFailure.alreadySharing }
-                try await self.synchronize()
+                guard owner == nil || owner == snapshot.binding?.ownerName else { throw CloudFailure.alreadySharing }
+                guard snapshot.syncEnabled else { throw InvitationProblem.paused }
+                try await self.syncAfterJoining()
                 joined()
                 return
             }
@@ -495,8 +541,22 @@ final class CloudCoordinator: ObservableObject {
             self.feedingDayIssue = nil
             self.invitationContact = ""
             self.onChange?()
+            try await self.syncAfterJoining(accepted: binding)
             joined()
-            self.request()
+        }
+    }
+
+    // Acceptance is durable before the first pull. Keep review open if that
+    // pull fails. Retry just the exchange for the already connected owner.
+    private func syncAfterJoining(accepted: SyncBinding? = nil) async throws {
+        issue = nil
+        do {
+            try await synchronize(afterAccepting: accepted)
+            try Task.checkCancellation()
+        } catch {
+            try Task.checkCancellation()
+            handle(error)
+            throw syncDiagnostic(error, shared: true)
         }
     }
 
@@ -560,8 +620,16 @@ final class CloudCoordinator: ObservableObject {
         }
     }
 
-    private func handle(_ error: Error) {
+    private func syncDiagnostic(_ error: Error, shared: Bool,
+                                record: InvitationFailure.Record? = nil) -> InvitationFailure {
+        let write = error as? ZoneWriteFailure
+        return InvitationFailure(write?.cause ?? error, stage: .sync, configuration: configuration,
+                                 scope: shared ? .sharedDatabase : .privateDatabase, record: record ?? write?.record)
+    }
+
+    private func handle(_ operationError: Error) {
         confirmedSync = nil
+        let error = (operationError as? ZoneWriteFailure)?.cause ?? operationError
         let code = (error as? CKError)?.code
         let reason = Self.message(error)
         let participant = (try? store.read().binding?.shared) == true
@@ -581,6 +649,7 @@ final class CloudCoordinator: ObservableObject {
             return
         }
         issue = reason
+        syncFailure = syncDiagnostic(operationError, shared: participant)
         guard retries < 3, (try? store.read().syncEnabled) == true,
               let ck = error as? CKError, [.networkFailure, .networkUnavailable, .requestRateLimited,
                 .serviceUnavailable, .zoneBusy, .serverRecordChanged].contains(ck.code) else { return }

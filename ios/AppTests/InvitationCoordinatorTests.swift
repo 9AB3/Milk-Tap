@@ -21,6 +21,60 @@ final class InvitationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testCheckingAmbiguousCode12PreservesEvidenceAndDoesNotRetryTheWrite() async throws {
+        for conflict in [false, true] {
+            let cloud = coordinator()
+            let service = InvitationService()
+            service.saved = .failure(NSError(domain: CKErrorDomain, code: CKError.Code.invalidArguments.rawValue))
+            cloud.submitInvitation(contact) { service.operation }
+            await cloud.refresh()
+            let original = try XCTUnwrap(cloud.invitation.failure)
+            XCTAssertTrue(original.isUnexplainedInvalidArguments)
+            service.reads = Array(repeating: .success(nil), count: 4)
+            var checks = 0
+            cloud.checkInvitation(using: { service.operation }) {
+                checks += 1
+                return conflict
+            }
+            await cloud.refresh()
+            XCTAssertEqual(checks, 1)
+            XCTAssertNotNil(cloud.invitation.checkResult)
+            XCTAssertEqual(cloud.invitation.failure, conflict ? original.withHierarchyConflict() : original)
+            XCTAssertEqual(cloud.invitationContact, contact)
+            XCTAssertEqual(service.writes, 1)
+            XCTAssertNil(cloud.invitation.delivery)
+        }
+    }
+
+    @MainActor
+    func testCheckingAfterFailedSaveRecoversExistingLinkWithoutReissuingOrSending() async throws {
+        let cloud = coordinator()
+        let service = InvitationService()
+        service.saved = .failure(NSError(domain: CKErrorDomain, code: CKError.Code.invalidArguments.rawValue))
+        cloud.submitInvitation(contact) { service.operation }
+        await cloud.refresh()
+        let original = try XCTUnwrap(cloud.invitation.failure)
+        service.reads = [.failure(NSError(domain: CKErrorDomain, code: CKError.Code.networkFailure.rawValue))]
+        cloud.checkInvitation(using: { service.operation }) { XCTFail("No successful read"); return false }
+        await cloud.refresh()
+        XCTAssertEqual(cloud.invitation.failure, original)
+        XCTAssertNotNil(cloud.invitation.checkResult)
+        service.reads = [.success(nil), .success(pending)]
+        cloud.checkInvitation(using: { service.operation }) { XCTFail("Share recovered"); return false }
+        await cloud.refresh()
+        XCTAssertEqual(cloud.partner, pending)
+        XCTAssertNil(cloud.invitation.delivery)
+        XCTAssertNil(cloud.invitation.failure)
+        XCTAssertNil(cloud.invitation.checkResult)
+        XCTAssertEqual(service.writes, 1)
+        cloud.sendInvitation()
+        let sheet = try XCTUnwrap(cloud.invitation.delivery)
+        cloud.completeDelivery(id: sheet.id, completed: true)
+        XCTAssertTrue(cloud.invitation.waitingForPartner)
+        XCTAssertNil(cloud.invitation.delivery)
+    }
+
+    @MainActor
     func testConfirmedInvitationRunsBetweenRefreshesAndDuplicateTapCannotReplaceIt() async {
         let cloud = coordinator()
         let service = InvitationService()

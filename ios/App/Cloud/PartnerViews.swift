@@ -131,7 +131,9 @@ struct ExistingShareReview: ViewModifier {
             get: { cloud.invitation.delivery },
             set: { if $0 == nil { cloud.dismissDelivery() } }
         )) { item in
-            InvitationActivitySheet(url: item.url)
+            InvitationActivitySheet(url: item.url) { completed in
+                cloud.completeDelivery(id: item.id, completed: completed)
+            }
         }
     }
 }
@@ -141,14 +143,16 @@ struct SyncStatus: View {
     @ObservedObject var cloud: CloudCoordinator
 
     var body: some View {
-        if let issue = cloud.issue {
+        if let failure = cloud.syncFailure {
+            InvitationFailureView(failure: failure, syncMessage: cloud.issue ?? cloud.feedingDayIssue)
+        } else if let issue = cloud.issue {
             Label(issue, systemImage: "icloud.slash").font(.subheadline)
         }
         if let warning = cloud.backgroundIssue, model.state.syncEnabled {
             Text(warning).font(.footnote)
         }
         if cloud.busy {
-            if cloud.invitation.stage == nil { ProgressView("Syncing…") }
+            if cloud.invitation.stage == nil { ProgressView("Synchronising…") }
         } else if model.state.binding != nil {
             if model.state.syncEnabled {
                 Button("Sync now") { cloud.request() }
@@ -174,7 +178,7 @@ struct SyncStatus: View {
                         cloud.backgroundIssue == nil && model.state.syncEnabled &&
                         cloud.invitation.stage == nil && cloud.invitation.failure == nil &&
                         cloud.acceptanceFailure == nil && !model.state.feedingDayPending &&
-                        cloud.feedingDayIssue == nil {
+                        cloud.feedingDayIssue == nil && cloud.syncFailure == nil {
                         Text("Up to date on this iPhone")
                     }
                     if recent { Text("Last successful sync · just now") }
@@ -189,9 +193,15 @@ struct SyncStatus: View {
 
 private struct InvitationActivitySheet: UIViewControllerRepresentable {
     let url: URL
+    let completion: @MainActor (Bool) -> Void
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { [completion] _, completed, _, error in
+            let handedOff = completed && error == nil
+            Task { @MainActor in completion(handedOff) }
+        }
+        return controller
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
@@ -199,21 +209,41 @@ private struct InvitationActivitySheet: UIViewControllerRepresentable {
 
 struct InvitationFailureView: View {
     let failure: InvitationFailure
+    var syncMessage: String? = nil
+    @State private var copied = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("Invitation failed", systemImage: "exclamationmark.triangle")
+            Label(syncMessage != nil || failure.stage == .sync ? "Synchronisation failed" : "Invitation failed",
+                  systemImage: "exclamationmark.triangle")
                 .font(.headline)
                 .accessibilityIdentifier("sharing.failed")
-            Text(failure.message).font(.subheadline)
+            Text(syncMessage ?? failure.message).font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)
             DisclosureGroup("Technical details") {
                 Text(failure.details)
                     .font(.system(.footnote, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
+                Button {
+                    UIPasteboard.general.setItems([[UTType.plainText.identifier: failure.details]],
+                                                   options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
+                    copied = true
+                } label: {
+                    Label("Copy technical details", systemImage: "doc.on.doc")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                if copied {
+                    Text("Details copied on this iPhone for five minutes.")
+                        .task {
+                            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                            copied = false
+                        }
+                }
             }
             .font(.footnote)
+            .onChange(of: failure) { copied = false }
         }
         .padding(.vertical, 4)
     }
@@ -239,16 +269,20 @@ struct SharingRows: View {
 
     var body: some View {
         if let step = cloud.invitation.stage {
+            if step == .lookup || step == .save || step == .prepare {
+                Text("Creating invitation").font(.headline)
+            }
             ProgressView(step.progress)
                 .accessibilityIdentifier("sharing.progress")
         }
         if let failure = cloud.invitation.failure {
             InvitationFailureView(failure: failure)
+            if let result = cloud.invitation.checkResult { Text(result).font(.subheadline) }
             if cloud.partner?.usable == true {
                 Button("Dismiss warning") { cloud.dismissInvitationWarning() }
             }
         }
-        if let failure = cloud.acceptanceFailure {
+        if let failure = cloud.acceptanceFailure, failure != cloud.syncFailure {
             InvitationFailureView(failure: failure)
         }
         if pending {
@@ -259,8 +293,8 @@ struct SharingRows: View {
             if let name = cloud.partner?.name { Text(name).font(.subheadline) }
             management
         } else {
-            if cloud.invitation.status == .ready && model.state.syncEnabled {
-                Label("Ready to invite", systemImage: "person.badge.plus")
+            if cloud.invitation.status == .ready {
+                Label("Not connected", systemImage: "person.badge.plus")
                     .font(.subheadline).foregroundStyle(Color.milkSecondary)
             }
             invitation
@@ -325,14 +359,21 @@ struct SharingRows: View {
 
     @ViewBuilder
     private var pendingRows: some View {
-        Label("Invitation pending", systemImage: "person.crop.circle.badge.clock")
+        Label(cloud.invitation.waitingForPartner ? "Waiting for partner" :
+                (cloud.partner?.invitationURL == nil ? "Invitation pending" : "Invitation ready to send"),
+              systemImage: "person.crop.circle.badge.clock")
             .font(.headline)
         if let name = cloud.partner?.name { Text(name).font(.subheadline) }
         if let link = cloud.partner?.invitationURL {
+            Text(cloud.invitation.waitingForPartner
+                 ? "Only your partner can accept. You can share the same link again."
+                 : "Choose how to share this private link. iCloud won’t email it for you.")
+                .font(.footnote)
             Button {
                 cloud.sendInvitation()
             } label: {
-                Label("Send invitation", systemImage: "square.and.arrow.up")
+                Label(cloud.invitation.waitingForPartner ? "Send invitation again" : "Send invitation",
+                      systemImage: "square.and.arrow.up")
             }
             .disabled(cloud.invitation.stage != nil)
             Button {
@@ -351,9 +392,7 @@ struct SharingRows: View {
                     }
             }
         }
-        if cloud.partner?.invitationURL == nil || cloud.invitation.failure != nil {
-            checkButton
-        }
+        checkButton
         removeButton
     }
 
@@ -444,9 +483,12 @@ private struct JoinReview: View {
                         }
                     }
                 }
-                if cloud.busy { ProgressView("Connecting…") }
+                if cloud.busy {
+                    ProgressView(model.state.binding?.shared == true ? "Synchronising…" : "Connecting…")
+                }
                 if let failure = cloud.acceptanceFailure { InvitationFailureView(failure: failure) }
-                Button(metadata == nil ? "Reconnect" : "Accept invitation") {
+                Button(model.state.binding?.shared == true ? "Sync now" :
+                        (metadata == nil ? "Reconnect" : "Accept invitation")) {
                     cloud.join(metadata, snapshot: model.state, includeLocal: include) { dismiss() }
                 }
                 .disabled(cloud.busy || !cloud.configured ||

@@ -377,6 +377,129 @@ final class ZoneExchangeTests: XCTestCase {
         XCTAssertEqual(try b.store.read().feeds, [feed])
     }
 
+    func testPrivateAndSharedZoneViewsConvergeAfterOfflineStopAndLostReply() async throws {
+        let config = CloudConfiguration.productionPersonal
+        let server = SimulatedZone(name: config.zoneName)
+        let ownerView = PrivateZoneView(server: server)
+        let owner = SyncBinding(accountID: server.zone.ownerName, zoneName: config.zoneName,
+                                ownerName: CKCurrentUserDefaultName, shared: false)
+        let guest = SyncBinding(accountID: "partner", zoneName: config.zoneName,
+                                ownerName: server.zone.ownerName, shared: true)
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let perth = try XCTUnwrap(TimeZone(identifier: "Australia/Perth"))
+        func open(_ binding: SyncBinding) -> TrackerStore {
+            TrackerStore(fileURL: directory.appendingPathComponent(binding.accountID)
+                .appendingPathComponent("tracker.json"))
+        }
+        // Reopen both files on each pass. Feed transactions and preference
+        // writes have separate acknowledgements, as in the coordinator.
+        func sync(_ binding: SyncBinding) async throws {
+            let store = open(binding)
+            try config.requireConsent(store, binding: binding)
+            let view: any ZoneTransport = binding.shared ? server : ownerView
+            XCTAssertEqual(view.zone.ownerName, binding.ownerName)
+            try await ZoneExchange(store: store, binding: binding, transport: view).exchange {}
+            if try store.read().needsFeedingDayRefresh {
+                try await FeedingDayExchange(store: store, binding: binding, transport: view)
+                    .exchange(ownerTimeZone: binding.shared ? perth : utc)
+            }
+        }
+
+        let morning = Date(timeIntervalSince1970: 1_735_718_400) // 1 January, 08:00 UTC
+        let now = morning.addingTimeInterval(3600)
+        func manual(_ secondsBefore: TimeInterval) -> Feed {
+            let time = morning.addingTimeInterval(-secondsBefore)
+            return Feed(segments: [.init(side: .left, start: time, end: time.addingTimeInterval(600))])
+        }
+        try open(owner).update {
+            try $0.connect(owner, includeLocal: true)
+            $0.choosePrivacy(true)
+            try $0.apply(.start(.left), now: morning)
+        }
+        try await sync(owner)
+        let personal = manual(3600)
+        try open(guest).update {
+            try $0.apply(.save(personal), now: now)
+            try $0.setFeedingDayMinutes(240)
+            try $0.joinSharedHistory(guest, includeLocal: false)
+        }
+        try await sync(guest)
+        let joined = try open(guest).read()
+        let active = try XCTUnwrap(joined.active)
+        XCTAssertEqual(active.start, morning)
+        XCTAssertTrue(joined.feeds.isEmpty)
+        XCTAssertNil(FeedSurface(joined, now: now).counts)
+        let earlier = manual(8700) // 05:35, initially in December's feeding month.
+        try open(guest).update {
+            $0.choosePrivacy(true)
+            try $0.apply(.switchSide(active.revision), now: morning.addingTimeInterval(300))
+            let switched = try XCTUnwrap($0.active)
+            try $0.apply(.stop(switched.revision), now: morning.addingTimeInterval(900))
+            try $0.apply(.save(earlier), now: now)
+            try $0.setFeedingDayMinutes(330)
+        }
+        XCTAssertEqual(try open(owner).read().active, active)
+        await server.failNextSave(.networkFailure)
+        do {
+            try await sync(guest)
+            XCTFail("A lost reply must leave both feed mutations unacknowledged")
+        } catch {
+            XCTAssertEqual((error as NSError).code, CKError.Code.networkFailure.rawValue)
+        }
+        XCTAssertEqual(try open(guest).read().pendingChanges.count, 2)
+        XCTAssertTrue(try open(guest).read().feedingDayPending)
+        try await sync(owner)
+        let partial = FeedingStatistics(state: try open(owner).read())
+        XCTAssertEqual(partial.month(containing: now, now: now).total, 1)
+        XCTAssertEqual(partial.summary(at: now).rolling, 2)
+        let committed = await server.transactions
+        try await sync(guest)
+        try await sync(owner)
+        try await sync(guest)
+        let replayed = await server.transactions
+        XCTAssertEqual(replayed, committed + 1, "Only the queued reporting preference should be written")
+        for binding in [owner, guest] {
+            let state = try open(binding).read()
+            XCTAssertNil(state.active)
+            XCTAssertEqual(state.feeds.map(\.id), [active.id, earlier.id])
+            XCTAssertTrue(state.pendingChanges.isEmpty)
+            XCTAssertTrue(state.conflicts.isEmpty)
+            XCTAssertEqual(state.reportingTimeZone, utc)
+            XCTAssertEqual(state.feedingDayMinutes, 330)
+            let index = FeedingStatistics(state: state, timeZone: perth)
+            XCTAssertEqual(index.month(containing: now, now: now).total, 2)
+            let widget = FeedSurface(state, now: now, timeZone: perth)
+            XCTAssertEqual(widget.last?.side, .right)
+            XCTAssertEqual(widget.last?.start, morning)
+            XCTAssertEqual(widget.last?.duration, 900)
+            XCTAssertEqual(widget.counts?.today, 2)
+            XCTAssertEqual(widget.counts?.rolling, 2)
+            XCTAssertEqual(widget.counts?.week, index.summary(at: now).week)
+        }
+
+        let corrected = Feed(id: earlier.id, segments: manual(9600).segments) // 05:20
+        try open(owner).update { try $0.apply(.save(corrected), now: now) }
+        try await sync(owner)
+        try await sync(guest)
+        XCTAssertEqual(try open(guest).read().feeds.last, corrected)
+        try open(guest).update { try $0.apply(.delete(active.id), now: now) }
+        try await sync(guest)
+        try await sync(owner)
+        for binding in [owner, guest] {
+            let state = try open(binding).read()
+            XCTAssertEqual(state.feeds, [corrected])
+            XCTAssertEqual(FeedingStatistics(state: state).month(containing: now, now: now).total, 0)
+            let widget = FeedSurface(state, now: now)
+            XCTAssertEqual(widget.side, .left)
+            XCTAssertEqual(widget.counts?.rolling, 1)
+            XCTAssertEqual(widget.counts?.today, 0)
+        }
+        try open(guest).update { $0.disconnect() }
+        XCTAssertEqual(try open(guest).read().feeds, [personal])
+        XCTAssertEqual(try open(guest).read().feedingDayMinutes, 240)
+        XCTAssertEqual(try open(owner).read().feeds, [corrected])
+    }
+
     func testPartnerSwitchAndOwnerStopConvergeWithIncrementalTokens() async throws {
         let a = try phone("owner", shared: false)
         let b = try phone("partner", shared: true)
@@ -482,6 +605,38 @@ final class ZoneExchangeTests: XCTestCase {
             XCTFail("An account change must interrupt the pull")
         } catch CloudFailure.wrongAccount {}
         XCTAssertEqual(try b.store.read(), before)
+    }
+}
+
+/// CloudKit exposes the owner's zone as the default owner in their private
+/// database but as the actual owner's record name in the partner's database.
+/// Translate only this address. Both views use the same transaction log.
+private struct PrivateZoneView: ZoneTransport {
+    let server: SimulatedZone
+    var zone: CKRecordZone.ID {
+        CKRecordZone.ID(zoneName: server.zone.zoneName, ownerName: CKCurrentUserDefaultName)
+    }
+    private func projected(_ record: CKRecord, in zone: CKRecordZone.ID) -> CKRecord {
+        let id = CKRecord.ID(recordName: record.recordID.recordName, zoneID: zone)
+        let copy = CKRecord(recordType: record.recordType, recordID: id)
+        for key in record.allKeys() { copy[key] = record[key] }
+        return copy
+    }
+    func verifyAccount() async throws { try await server.verifyAccount() }
+    func changes(since token: Data?) async throws -> ZonePage { try await server.changes(since: token) }
+    func readRecords(_ ids: [CKRecord.ID]) async throws -> [CKRecord.ID: CKRecord] {
+        guard ids.allSatisfy({ $0.zoneID == zone }) else { throw CloudFailure.ineligible }
+        let remote = try await server.readRecords(ids.map { CKRecord.ID(recordName: $0.recordName, zoneID: server.zone) })
+        var result: [CKRecord.ID: CKRecord] = [:]
+        for record in remote.values {
+            let copy = projected(record, in: zone)
+            result[copy.recordID] = copy
+        }
+        return result
+    }
+    func saveAtomically(_ records: [CKRecord]) async throws {
+        guard records.allSatisfy({ $0.recordID.zoneID == zone }) else { throw CloudFailure.ineligible }
+        try await server.saveAtomically(records.map { projected($0, in: server.zone) })
     }
 }
 
