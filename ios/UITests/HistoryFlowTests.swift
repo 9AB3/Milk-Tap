@@ -44,11 +44,14 @@ final class HistoryFlowTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), app.debugDescription)
         confirm.tap()
 
-        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        // Synchronise with the completed deletion and sheet dismissal once.
+        // Two serial polling waits can consume the seven-second undo window
+        // while a slow Simulator is still collecting accessibility snapshots.
         let undo = app.buttons["feed.undo"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 5))
+        XCTAssertTrue(undo.waitForExistence(timeout: 10))
+        XCTAssertFalse(row.exists)
         undo.tap()
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
         XCTAssertEqual(rows.count, 1)
         #else
         throw XCTSkip("This test uses a disposable simulator-only history.")
