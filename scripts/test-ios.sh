@@ -17,6 +17,11 @@ for runtime in sorted(devices, reverse=True):
             sys.exit(0)
 sys.exit("Install an iOS 17+ iPhone simulator in Xcode.")
 ')}
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  # On a clean hosted Mac let Simulator finish its first boot and system
+  # migrations before XCTest starts its accessibility session.
+  xcrun simctl bootstatus "$device" -b
+fi
 xcodebuild -project ios/MilkTap.xcodeproj -scheme MilkTap -configuration Debug \
   -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
 
