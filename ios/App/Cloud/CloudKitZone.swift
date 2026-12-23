@@ -17,6 +17,7 @@ struct ZonePage {
     let rows: [SyncRecord]
     let token: Data
     let more: Bool
+    var feedingDayChanged = false
 }
 
 /// Keep the exchange, transaction ordering and conflict retries executable in
@@ -129,6 +130,13 @@ struct CloudKitZone: ZoneTransport {
         try configuration.requireConsent(store, binding: binding)
         try configuration.check(try records.compactMap { record in
             guard record.recordID.zoneID == zone else { throw CloudFailure.ineligible }
+            if record.recordType == FeedingDayExchange.recordType {
+                guard records.count == 1, !binding.shared || record.recordChangeTag != nil else {
+                    throw CloudFailure.ineligible
+                }
+                _ = try FeedingDayExchange.decode(record)
+                return nil
+            }
             if record.recordType == Self.headType && record.recordID.recordName == "current" {
                 if let pointer = record["activeID"] {
                     guard let name = pointer as? String, let id = UUID(uuidString: name),
@@ -153,8 +161,10 @@ struct CloudKitZone: ZoneTransport {
             try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0)
         }
         let page = try await db.recordZoneChanges(inZoneWith: zone, since: token, resultsLimit: 200)
+        let day = CKRecord.ID(recordName: FeedingDayExchange.recordName, zoneID: zone)
         var rows: [SyncRecord] = []
-        for result in page.modificationResultsByID.values {
+        // The dedicated read handles even per-item day errors separately.
+        for (id, result) in page.modificationResultsByID where id != day {
             let record = try result.get().record
             if record.recordType == Self.recordType { rows.append(try Self.decode(record)) }
         }
@@ -163,7 +173,9 @@ struct CloudKitZone: ZoneTransport {
         }
         let data = try NSKeyedArchiver.archivedData(withRootObject: page.changeToken, requiringSecureCoding: true)
         try configuration.check(rows)
-        return ZonePage(rows: rows, token: data, more: page.moreComing)
+        let changed = page.modificationResultsByID[day] != nil ||
+            page.deletions.contains(where: { $0.recordID == day })
+        return ZonePage(rows: rows, token: data, more: page.moreComing, feedingDayChanged: changed)
     }
 }
 
@@ -193,6 +205,7 @@ struct ZoneExchange {
                 try store.update { state in
                     guard state.binding == binding, state.syncEnabled else { throw CloudFailure.interrupted }
                     try state.merge(page.rows, for: binding, lastPage: !page.more)
+                    if page.feedingDayChanged { state.invalidateFeedingDay() }
                     state.changeToken = page.token
                 }
                 if !page.rows.isEmpty { await changed() }
@@ -263,7 +276,7 @@ struct ZoneExchange {
         }
     }
 
-    private static func isCollision(_ error: Error) -> Bool {
+    static func isCollision(_ error: Error) -> Bool {
         if case CloudFailure.conflict = error { return true }
         guard let ck = error as? CKError else { return false }
         if [.serverRecordChanged, .batchRequestFailed].contains(ck.code) { return true }

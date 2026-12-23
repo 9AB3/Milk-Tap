@@ -9,6 +9,7 @@ final class CloudCoordinator: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var confirmedSync: Date?
     @Published private(set) var backgroundIssue: String?
+    @Published private(set) var feedingDayIssue: String?
     let store: TrackerStore
 
     let configuration: CloudConfiguration
@@ -213,6 +214,7 @@ final class CloudCoordinator: ObservableObject {
             invitation.clearAccess()
             confirmedSync = nil
             missingZone = false
+            feedingDayIssue = nil
             issue = reason
         } catch { issue = error.localizedDescription }
         onChange?()
@@ -241,9 +243,40 @@ final class CloudCoordinator: ObservableObject {
         await subscribeIfNeeded(zone.binding) { try await zone.subscribe() }
         let exchange = ZoneExchange(store: store, binding: zone.binding, transport: zone)
         try await exchange.exchange { [weak self] in self?.onChange?() }
-        let result = try store.read()
-        if result.binding == zone.binding && result.syncEnabled && result.pendingChanges.isEmpty {
+        // Complete the feed exchange first. A missing preference schema or
+        // an older owner must never roll back feeds or invitation delivery.
+        var result = try store.read()
+        if result.needsFeedingDayRefresh {
+            if invitationID == nil {
+                try await syncFeedingDay(FeedingDayExchange(store: store, binding: zone.binding, transport: zone))
+                result = try store.read()
+            } else {
+                // Give an already confirmed invitation priority over extra reads.
+                request()
+            }
+        }
+        if result.binding == zone.binding && result.syncEnabled && result.pendingChanges.isEmpty &&
+            !result.needsFeedingDayRefresh && feedingDayIssue == nil {
             confirmedSync = result.lastSync
+        } else {
+            confirmedSync = nil
+        }
+    }
+
+    func syncFeedingDay(_ exchange: FeedingDayExchange) async throws {
+        do {
+            try await exchange.exchange()
+            feedingDayIssue = nil
+        } catch {
+            try Task.checkCancellation()
+            switch error {
+            case CloudFailure.wrongAccount, CloudFailure.signedOut, CloudFailure.removed, CloudFailure.interrupted:
+                throw error
+            case FeedingDaySyncError.awaitingOwner:
+                feedingDayIssue = "Waiting for the owner’s feeding day. Ask them to update and open Milk Tap, then sync again."
+            default:
+                feedingDayIssue = "The feeding day couldn’t sync. Your local setting is safe. Check iCloud and try Sync now."
+            }
         }
     }
 
@@ -453,13 +486,13 @@ final class CloudCoordinator: ObservableObject {
             try self.store.update { current in
                 guard current.contentRevision == snapshot.contentRevision, current.binding == snapshot.binding
                 else { throw TrackerError.historyChanged }
-                current.disconnect()
-                // Preserve the original log even when a partner explicitly
-                // requested a copy of completed feeds in the shared history.
-                try current.connect(binding, includeLocal: includeLocal)
+                // Preserve both the original log and its day setting, even
+                // when the participant explicitly chooses to merge copies.
+                try current.joinSharedHistory(binding, includeLocal: includeLocal)
             }
             self.receipt.clear()
             self.invitation.finish(other, present: false)
+            self.feedingDayIssue = nil
             self.invitationContact = ""
             self.onChange?()
             joined()

@@ -11,6 +11,13 @@ struct Preferences: Codable, Equatable, Sendable {
     var showLastOnWidget = true
     var liveActivities = true
 
+    func reminder(after now: Date, latest: Feed) -> Date? {
+        guard remindersEnabled else { return nil }
+        let origin = anchor == .start ? latest.start : latest.end
+        let target = origin.addingTimeInterval(TimeInterval(intervalMinutes) * 60)
+        return target > now ? target : nil
+    }
+
     func validate() throws {
         guard (1...1440).contains(intervalMinutes) else { throw TrackerError.invalidInterval }
     }
@@ -77,6 +84,100 @@ struct TrackerState: Codable, Equatable, Sendable {
     var syncEnabled = false
     var changeToken: Data?
     var lastSync: Date?
+
+    // Existing v2 snapshots omit both fields. Local-only reporting follows
+    // the device, while each connected history has its own reporting zone.
+    private var privateDayMinutes: Int?
+    private var reportingDays: [SyncBinding: FeedingDayState]?
+
+    private var reportingDay: FeedingDayState? {
+        binding.flatMap { reportingDays?[$0] }
+    }
+
+    var feedingDayMinutes: Int {
+        if let minutes = reportingDay?.value.minutes { return minutes }
+        if binding?.shared != true, let privateDayMinutes { return privateDayMinutes }
+        return FeedingDayPreference.defaultMinutes
+    }
+
+    var reportingTimeZone: TimeZone? {
+        guard let name = reportingDay?.value.timeZoneID else { return nil }
+        return TimeZone(identifier: name)
+    }
+
+    var feedingDayPending: Bool { reportingDay?.pending == true }
+
+    var needsFeedingDayRefresh: Bool {
+        guard !isSample, syncEnabled, binding != nil else { return false }
+        guard let reportingDay else { return true }
+        return reportingDay.pending || reportingDay.needsRefresh == true
+    }
+
+    mutating func invalidateFeedingDay() {
+        guard let binding, reportingDay != nil else { return }
+        reportingDays?[binding]?.needsRefresh = true
+    }
+
+    mutating func setFeedingDayMinutes(_ minutes: Int) throws {
+        guard !isSample, (0..<1440).contains(minutes) else { throw TrackerError.invalidSync }
+        guard minutes != feedingDayMinutes else { return }
+        if let binding {
+            let prior = reportingDay?.value
+            let edit = FeedingDayPreference(minutes: minutes, timeZoneID: prior?.timeZoneID,
+                                            revision: (prior?.revision ?? 0) + 1)
+            try edit.validate(allowUnbound: true)
+            saveReportingDay(edit, pending: true, for: binding)
+            if !binding.shared { privateDayMinutes = minutes }
+        } else {
+            privateDayMinutes = minutes
+        }
+    }
+
+    private mutating func saveReportingDay(_ value: FeedingDayPreference, pending: Bool, for scope: SyncBinding) {
+        if reportingDays == nil { reportingDays = [:] }
+        reportingDays?[scope] = FeedingDayState(value: value, pending: pending)
+    }
+
+    // Local edits are compared against a fresh server snapshot under the
+    // App Group lock. Only the owner can seed the zone. Once present, that
+    // named zone always wins over a travelling device's current zone.
+    mutating func mergeFeedingDay(_ remote: FeedingDayPreference?, for source: SyncBinding,
+                                 ownerTimeZone: TimeZone) throws {
+        guard !isSample, syncEnabled, binding == source else { throw TrackerError.accountChanged }
+        if let remote {
+            try remote.validate()
+            if var local = reportingDay?.value {
+                local.timeZoneID = remote.timeZoneID
+                if local.mutationID == remote.mutationID, local != remote {
+                    throw TrackerError.invalidSync
+                }
+                if remote.precedes(local) {
+                    saveReportingDay(local, pending: true, for: source)
+                    return
+                }
+            }
+            saveReportingDay(remote, pending: false, for: source)
+        } else {
+            guard !source.shared else { throw FeedingDaySyncError.awaitingOwner }
+            var seed = reportingDay?.value ?? FeedingDayPreference(
+                minutes: feedingDayMinutes, timeZoneID: ownerTimeZone.identifier, revision: 0
+            )
+            if seed.timeZoneID == nil { seed.timeZoneID = ownerTimeZone.identifier }
+            try seed.validate()
+            saveReportingDay(seed, pending: true, for: source)
+        }
+    }
+
+    var pendingFeedingDay: FeedingDayPreference? {
+        feedingDayPending ? reportingDay?.value : nil
+    }
+
+    mutating func acknowledgeFeedingDay(_ submitted: FeedingDayPreference, for source: SyncBinding) throws {
+        guard !isSample, syncEnabled, binding == source else { throw TrackerError.accountChanged }
+        try submitted.validate()
+        guard submitted == pendingFeedingDay else { return }
+        saveReportingDay(submitted, pending: false, for: source)
+    }
 
     private struct PersonalCopy: Codable, Equatable, Sendable {
         let history: FeedHistory
@@ -147,9 +248,7 @@ struct TrackerState: Codable, Equatable, Sendable {
 
     private func reminder(after now: Date) -> Date? {
         guard settings.remindersEnabled, active == nil, let latest = feeds.first else { return nil }
-        let anchor = settings.anchor == .start ? latest.start : latest.end
-        let target = anchor.addingTimeInterval(TimeInterval(settings.intervalMinutes) * 60)
-        return target > now ? target : nil
+        return settings.reminder(after: now, latest: latest)
     }
 
     mutating func apply(_ action: TrackerAction, now: Date = Date()) throws {
@@ -266,8 +365,21 @@ struct TrackerState: Codable, Equatable, Sendable {
         ownerAccountID = target.accountID
         binding = target
         syncEnabled = true
+        invalidateFeedingDay()
         lastSync = nil
         changeToken = nil
+    }
+
+    /// Preserve the current private log's choice even if it arrived via
+    /// another device on the owner's own iCloud account. The participant
+    /// sees the restored setting immediately on leaving, before reconnecting.
+    mutating func joinSharedHistory(_ target: SyncBinding, includeLocal: Bool) throws {
+        guard target.shared, binding?.shared != true else { throw TrackerError.accountChanged }
+        var next = self
+        if binding != nil { next.privateDayMinutes = feedingDayMinutes }
+        next.disconnect()
+        try next.connect(target, includeLocal: includeLocal)
+        self = next
     }
 
     /// Hide all participant data immediately on confirmed revocation or leave.
@@ -282,6 +394,9 @@ struct TrackerState: Codable, Equatable, Sendable {
                 if quarantinedAlternatives == nil { quarantinedAlternatives = [:] }
                 quarantinedAlternatives?[binding] = drafts
             }
+            // Preserve only an unsent preference for an authorised rejoin
+            // of this exact owner, account and zone.
+            if !feedingDayPending { reportingDays?.removeValue(forKey: binding) }
             history = personal.history
             settings.showLastOnWidget = personal.showLastOnWidget
             needsPrivacyChoice = personal.needsPrivacyChoice
@@ -295,6 +410,7 @@ struct TrackerState: Codable, Equatable, Sendable {
     }
 
     mutating func requeueAll() {
+        invalidateFeedingDay()
         history.requeueAll()
         changeToken = nil
         lastSync = nil
@@ -331,6 +447,14 @@ struct TrackerState: Codable, Equatable, Sendable {
 
     func validate() throws {
         try settings.validate()
+        if let privateDayMinutes {
+            guard !isSample, (0..<1440).contains(privateDayMinutes) else { throw TrackerError.invalidSync }
+        }
+        for (scope, day) in reportingDays ?? [:] {
+            try checkDomain(scope)
+            guard !isSample, scope.accountID == ownerAccountID else { throw TrackerError.invalidSync }
+            try day.validate()
+        }
         try history.validate(samples: isSample)
         try personal?.history.validate(samples: isSample)
         guard (binding?.shared == true) == (personal != nil), !syncEnabled || binding != nil else {

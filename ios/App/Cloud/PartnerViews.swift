@@ -41,6 +41,7 @@ private struct SyncConsent: ViewModifier {
                             Text("Your Apple Account will store all past and future feeds, start and finish times, breast sides, durations, active timers, edits and deletions.")
                             Text("Sync combines this phone’s log with your existing iCloud history. If someone already has access, you’ll confirm before sharing with them.")
                         }
+                        Text("iCloud also stores the feeding day start and reporting time zone. Partners share the same day and can both change its start.")
                         Text("A connected partner can read, edit, export and delete shared feeds. Your reminders and display settings stay on this iPhone.")
                         Text("Pausing sync keeps existing iCloud records and partner access. You can end access in Manage sharing.")
                             .font(.subheadline).foregroundStyle(Color.milkSecondary)
@@ -172,7 +173,8 @@ struct SyncStatus: View {
                         !model.state.awaitingHistoryMerge && cloud.issue == nil &&
                         cloud.backgroundIssue == nil && model.state.syncEnabled &&
                         cloud.invitation.stage == nil && cloud.invitation.failure == nil &&
-                        cloud.acceptanceFailure == nil {
+                        cloud.acceptanceFailure == nil && !model.state.feedingDayPending &&
+                        cloud.feedingDayIssue == nil {
                         Text("Up to date on this iPhone")
                     }
                     if recent { Text("Last successful sync · just now") }
@@ -298,7 +300,7 @@ struct SharingRows: View {
                     Button("Invite Partner") { cloud.invite(cloud.invitationContact) }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Only \(cloud.invitationContact) can join with this private link. You’ll both be able to read, edit, export and delete all past and future feeds, including breast sides, times and the active timer. Removing access can’t recall copies. Choose how to send the link next.")
+                    Text("Only \(cloud.invitationContact) can join with this private link. You’ll both be able to read, edit, export and delete all past and future feeds, including breast sides, times and the active timer. You’ll share a reporting time zone and can both change the feeding day start. Removing access can’t recall copies. Choose how to send the link next.")
                 }
             }
         }
@@ -418,6 +420,7 @@ private struct JoinReview: View {
                         Text("From \(PersonNameComponentsFormatter.localizedString(from: name, style: .default))")
                     }
                     Text("Both of you can read, edit, export and delete past and future feeds, including breast sides, times, durations and the running timer.")
+                    Text("You’ll use the owner’s reporting time zone. Either of you can change the shared feeding day start. Your original preference returns when you leave.")
                     Text("Joining stores updates in your partner’s iCloud history and resumes unsent work for this same connection. You keep your own display and reminder settings.")
                     Text("Leaving brings your original history back. Your partner keeps shared feeds and copies. Removal takes effect when a phone receives it.")
                 }

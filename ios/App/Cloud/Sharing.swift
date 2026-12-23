@@ -346,9 +346,12 @@ extension NotificationDelegate {
         }
         let delivery = BackgroundDelivery(completionHandler)
         let revision = model.state.contentRevision
+        let dayMinutes = model.state.feedingDayMinutes
+        let zone = model.state.reportingTimeZone
         Task { @MainActor in
             await model.cloud.refresh()
-            if model.state.contentRevision != revision {
+            if model.state.contentRevision != revision || model.state.feedingDayMinutes != dayMinutes ||
+                model.state.reportingTimeZone != zone {
                 delivery.finish(.newData)
             } else {
                 delivery.finish(model.cloud.issue == nil ? .noData : .failed)

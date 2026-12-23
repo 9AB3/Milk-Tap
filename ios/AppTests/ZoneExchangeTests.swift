@@ -22,6 +22,168 @@ final class ZoneExchangeTests: XCTestCase {
         return ZoneExchange(store: store, binding: binding, transport: zone)
     }
 
+    private func reporting(_ phone: ZoneExchange) -> FeedingDayExchange {
+        FeedingDayExchange(store: phone.store, binding: phone.binding, transport: zone)
+    }
+
+    func testFeedingDayFollowsTheOwnerAndAnEditChangesBothGraphsAcrossTimeZones() async throws {
+        let a = try phone("owner", shared: false)
+        let b = try phone("guest", shared: true)
+        let sydney = try XCTUnwrap(TimeZone(identifier: "Australia/Sydney"))
+        let perth = try XCTUnwrap(TimeZone(identifier: "Australia/Perth"))
+        let ownerDay = reporting(a)
+        let guestDay = reporting(b)
+        do {
+            try await guestDay.exchange(ownerTimeZone: perth)
+            XCTFail("The participant cannot create a preference record")
+        } catch FeedingDaySyncError.awaitingOwner {}
+        let initialWrites = await zone.saveAttempts
+        XCTAssertEqual(initialWrites, 0)
+        try await ownerDay.exchange(ownerTimeZone: sydney)
+        try await guestDay.exchange(ownerTimeZone: perth)
+        XCTAssertEqual(try b.store.read().reportingTimeZone, sydney)
+        XCTAssertEqual(try b.store.read().feedingDayMinutes, 360)
+
+        // 05:45 and 06:15 on 1 January in Sydney. The feed moves between
+        // months when the owner changes the boundary from 06:00 to 05:30.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = sydney
+        let feedStart = try XCTUnwrap(calendar.date(from: DateComponents(year: 2025, month: 1, day: 1,
+                                                                        hour: 5, minute: 45)))
+        let now = feedStart.addingTimeInterval(1800)
+        try b.store.update { try $0.apply(.start(.left), now: feedStart) }
+        try await b.exchange {}
+        try await a.exchange {}
+        func counts(_ phone: ZoneExchange, zone: TimeZone) throws -> FeedingSummary {
+            FeedingStatistics(state: try phone.store.read(), timeZone: zone).summary(at: now)
+        }
+        let before = try counts(a, zone: sydney)
+        XCTAssertEqual(before.today, 0)
+        XCTAssertEqual(before.previous, 1)
+        XCTAssertEqual(before.rolling, 1)
+        XCTAssertEqual(try counts(b, zone: perth), before)
+        let active = try XCTUnwrap(a.store.read().active)
+        try a.store.update { try $0.setFeedingDayMinutes(330) }
+        try await ownerDay.exchange(ownerTimeZone: perth)
+        // Another feed exchange consumes the CK change token first, as on
+        // an older build. The preference must still be discoverable.
+        try await b.exchange {}
+        // A restart between consuming that page and fetching the singleton
+        // cannot lose the update. Unrelated feed-only pages require no fetch.
+        XCTAssertTrue(try TrackerStore(fileURL: b.store.fileURL).read().needsFeedingDayRefresh)
+        try await guestDay.exchange(ownerTimeZone: perth)
+        XCTAssertFalse(try b.store.read().needsFeedingDayRefresh)
+        for device in [a, b] {
+            let state = try device.store.read()
+            XCTAssertEqual(state.active, active)
+            XCTAssertEqual(state.reportingTimeZone, sydney)
+            XCTAssertEqual(state.feedingDayMinutes, 330)
+            XCTAssertFalse(state.feedingDayPending)
+            let stats = FeedingStatistics(state: state, timeZone: perth)
+            XCTAssertEqual(stats.summary(at: now).today, 1)
+            XCTAssertEqual(stats.summary(at: now).rolling, 1)
+            XCTAssertEqual(stats.month(containing: now, now: now).total, 1)
+        }
+        try a.store.update { try $0.apply(.stop(active.revision), now: now) }
+        try await a.exchange {}
+        try await b.exchange {}
+        XCTAssertEqual(try counts(b, zone: perth).today, 1)
+        XCTAssertFalse(try b.store.read().needsFeedingDayRefresh)
+        try b.store.update { try $0.apply(.delete(active.id)) }
+        try await b.exchange {}
+        try await a.exchange {}
+        XCTAssertEqual(try counts(a, zone: sydney).today, 0)
+    }
+
+    func testPreferenceCollisionLostAcknowledgementAndReopenedOfflineUpdate() async throws {
+        let a = try phone("owner", shared: false)
+        let b = try phone("guest", shared: true)
+        try await reporting(a).exchange()
+        try await reporting(b).exchange()
+        try a.store.update { try $0.setFeedingDayMinutes(123) }
+        try b.store.update { try $0.setFeedingDayMinutes(456) }
+        let first = try XCTUnwrap(a.store.read().pendingFeedingDay)
+        let second = try XCTUnwrap(b.store.read().pendingFeedingDay)
+        let winner = first.precedes(second) ? second : first
+        await zone.collideOnce()
+        try await reporting(a).exchange()
+        let writes = await zone.saveAttempts
+        XCTAssertEqual(writes, 3) // Owner seed, collision, conditional retry.
+        try await reporting(b).exchange()
+        try await reporting(a).exchange()
+        for phone in [a, b] {
+            let state = try phone.store.read()
+            XCTAssertFalse(state.feedingDayPending)
+            XCTAssertEqual(state.feedingDayMinutes, winner.minutes)
+        }
+        try b.store.update { try $0.setFeedingDayMinutes(0) }
+        await zone.failNextSave(.networkFailure)
+        do {
+            try await reporting(b).exchange()
+            XCTFail("Lost response must preserve the draft")
+        } catch {
+            XCTAssertEqual((error as NSError).code, CKError.Code.networkFailure.rawValue)
+        }
+        let attempts = await zone.saveAttempts
+        let reopened = TrackerStore(fileURL: b.store.fileURL)
+        XCTAssertTrue(try reopened.read().feedingDayPending)
+        try await FeedingDayExchange(store: reopened, binding: b.binding, transport: zone).exchange()
+        let afterRestart = await zone.saveAttempts
+        XCTAssertEqual(afterRestart, attempts)
+        XCTAssertFalse(try reopened.read().feedingDayPending)
+        try await reporting(a).exchange()
+        XCTAssertEqual(try a.store.read().feedingDayMinutes, 0)
+    }
+
+    @MainActor
+    func testPreferenceFailureDoesNotBlockFeedExchangeOrClearInvitationErrors() async throws {
+        let owner = try phone("owner", shared: false)
+        let guest = try phone("guest", shared: true)
+        let coordinator = CloudCoordinator(store: owner.store)
+        coordinator.invite("fictional@example.org") // No live container in this test.
+        await coordinator.refresh()
+        let warning = try XCTUnwrap(coordinator.invitation.failure)
+        try owner.store.update { try $0.setFeedingDayMinutes(310) }
+        await zone.failNextSave(.quotaExceeded)
+        try await coordinator.syncFeedingDay(reporting(owner))
+        XCTAssertNotNil(coordinator.feedingDayIssue)
+        XCTAssertEqual(coordinator.invitation.failure, warning)
+        XCTAssertTrue(try owner.store.read().feedingDayPending)
+        XCTAssertTrue(try owner.store.read().pendingChanges.isEmpty)
+        try owner.store.update { try $0.apply(.start(.right), now: start) }
+        try await owner.exchange {}
+        try await guest.exchange {}
+        XCTAssertEqual(try owner.store.read().active, try guest.store.read().active)
+        try await coordinator.syncFeedingDay(reporting(owner))
+        XCTAssertNil(coordinator.feedingDayIssue)
+        XCTAssertEqual(coordinator.invitation.failure, warning)
+        try await reporting(guest).exchange()
+        XCTAssertEqual(try guest.store.read().feedingDayMinutes, 310)
+        try guest.store.update { $0.syncEnabled = false }
+        do {
+            try await reporting(guest).exchange()
+            XCTFail("A paused participant cannot exchange preferences")
+        } catch CloudFailure.interrupted {}
+    }
+
+    func testFeedingDayDecoderRejectsMalformedUnboundAndForeignRecords() throws {
+        let recordID = CKRecord.ID(recordName: FeedingDayExchange.recordName, zoneID: zone.zone)
+        let record = CKRecord(recordType: FeedingDayExchange.recordType, recordID: recordID)
+        let valid = FeedingDayPreference(minutes: 0, timeZoneID: "Australia/Sydney", revision: 1)
+        let data = try JSONEncoder().encode(valid)
+        record["payload"] = data as NSData
+        XCTAssertEqual(try FeedingDayExchange.decode(record), valid)
+        let other = CKRecord(recordType: CloudKitZone.recordType, recordID: recordID)
+        other["payload"] = data as NSData
+        XCTAssertThrowsError(try FeedingDayExchange.decode(other))
+        XCTAssertThrowsError(try CloudKitZone.decode(record))
+        for bytes in [Data(repeating: 0, count: 1025), Data("{}".utf8),
+                      try JSONEncoder().encode(FeedingDayPreference(minutes: 330, timeZoneID: nil, revision: 1))] {
+            record["payload"] = bytes as NSData
+            XCTAssertThrowsError(try FeedingDayExchange.decode(record))
+        }
+    }
+
     func testPersonalCloudOwnerStartsPartnerFinishesAndBothEditOneHistory() async throws {
         let config = CloudConfiguration.productionPersonal
         let server = SimulatedZone(name: config.zoneName)
@@ -331,6 +493,7 @@ private actor SimulatedZone: ZoneTransport {
     }
     private var records: [CKRecord.ID: CKRecord] = [:]
     private var pages: [[SyncRecord]] = []
+    private var dayPages: Set<Int> = []
     private var failure: CKError.Code?
     private var collision = false
     private var stale = false
@@ -381,6 +544,9 @@ private actor SimulatedZone: ZoneTransport {
             next[record.recordID] = copy
         }
         records = next
+        if batch.contains(where: { $0.recordType == FeedingDayExchange.recordType }) {
+            dayPages.insert(pages.count)
+        }
         pages.append(rows)
         // Simulate the reply disappearing after the server accepted the writes.
         if let error { throw NSError(domain: CKErrorDomain, code: error.rawValue) }
@@ -393,7 +559,8 @@ private actor SimulatedZone: ZoneTransport {
             stale = false
             return ZonePage(rows: [], token: Self.token(index), more: false)
         }
-        return ZonePage(rows: pages[index], token: Self.token(index + 1), more: index + 1 < pages.count)
+        return ZonePage(rows: pages[index], token: Self.token(index + 1), more: index + 1 < pages.count,
+                        feedingDayChanged: dayPages.contains(index))
     }
 }
 #endif
