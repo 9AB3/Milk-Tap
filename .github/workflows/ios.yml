@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test:
-    timeout-minutes: 25
+    timeout-minutes: 50
     # Both standard macOS 15 pools include Xcode 26.3. Keep an alternate
     # pool for retries when GitHub cannot allocate an arm64 or Intel host.
     runs-on: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && 'macos-15-intel' || 'macos-15' }}
@@ -34,6 +34,7 @@ jobs:
           test "$(plutil -extract MilkTapCloudMode raw "$host/Info.plist")" = productionPersonal
           test "$(plutil -extract MilkTapCloudContainer raw "$host/Info.plist")" = iCloud.com.spectatore.MilkTap
           test "$(plutil -extract CKSharingSupported raw "$host/Info.plist")" = true
+          test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$host/Info.plist")" = milktap
           test -d "$host/PlugIns/MilkTapWidget.appex"
           xcodebuild -project ios/MilkTap.xcodeproj -target MilkTap -target MilkTapWidget \
             -configuration Release -sdk iphoneos -showBuildSettings -json > "$RUNNER_TEMP/targets.json"

@@ -1,25 +1,38 @@
 # Production CloudKit and partner sharing
 
-**The invitation fix requires no schema or signing changes.** The reported Development schema is sufficient. The case-sensitive field names and types below match [CloudKitZone.swift](../ios/App/Cloud/CloudKitZone.swift). No additional app fields, record types, indexes, public database permissions or containers are needed. If Production already matches, leave it unchanged. An authorised person must inspect any live diff before deployment. Neither GitHub CI nor Codemagic deploys it.
+**Phase 3 needs one additive schema change for shared feeding days.** In the existing container add the record type `MilkTapFeedingDay` with exactly one custom field named `payload` of type **Bytes**. Leave the existing fields, indexes, zones, permissions and invitations unchanged. No calculated counts or graphs go to CloudKit.
+
+This is a separate setting so it can change while no feed is active, without touching the active-session pointer or rewriting session payloads. Older builds ignore this type. If the schema is missing, feed exchange and invitations continue. The app retains the local setting and displays the preference sync problem in **Settings → Feeding preferences**. Partners may see different day boundaries until both builds are updated and sync succeeds. Neither GitHub CI nor Codemagic deploys this schema.
 
 ## Manual schema deployment
 
 1. Open [CloudKit Console](https://icloud.developer.apple.com/), choose **Spectatore Pty Ltd** and open **CloudKit Database**. Check the team and select **iCloud.com.spectatore.MilkTap**.
-2. Select **Development**. Open **Schema → Record Types** and compare the two app-defined types with this table. Leave Apple system fields and the system share record alone.
+2. Select **Development**. Open **Schema → Record Types** and compare all three app-defined types with this table. If absent, create the new type and add the Bytes field in Development. Save and review it there first. Leave Apple system fields and the system share record alone.
 
 | Record type | Record name chosen by Milk Tap | Field | Type and meaning |
 | --- | --- | --- | --- |
 | `MilkTapSession` | Session UUID string | `payload` | Bytes, JSON-encoded `SyncRecord` |
 | `MilkTapHead` | `current` | `transactionID` | String, a new UUID for each committed batch |
 | `MilkTapHead` | `current` | `activeID` | String, the active session UUID. Absent when idle |
+| `MilkTapFeedingDay` | `feeding-day-v1` | `payload` | Bytes, JSON-encoded `FeedingDayPreference` |
 
-3. Open **Deploy Schema Changes** from the schema controls for **Development**. Check the source, Production destination and every difference before confirming. Expect only the missing definitions above, plus any Apple-managed metadata. No data migration or public read/write grants are intended. Stop on unexpected changes, extra app fields, wrong types or permission changes. Check the container and team again. No reset, deletion or record editing is necessary.
+3. Open **Deploy Schema Changes** from the schema controls for **Development**. Check the source, Production destination and every difference before confirming. For an existing working installation, expect only the new feeding-day type and its field, plus Apple-managed metadata. No data migration or public read/write grants are intended. Stop on unexpected changes, extra app fields, wrong types or permission changes. Check the container and team again. No reset, deletion or record editing is necessary.
 4. If the changes match and are approved, choose **Deploy** and wait for completion. If there is no diff, check Production directly. This promotes the schema. Development records, accounts, zones, subscriptions and invitations do not transfer. Treat Production schema changes as permanent. See [Apple's deployment guide](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema).
 5. Switch to **Production** in the same container. Reopen **Schema → Record Types** and verify each field above. If a field is missing, resolve it in Development and re-review the diff. TestFlight uses Production even for internal testers.
 6. After [the signed build](Release.md) is installed, use a clean test history on phone A. Record a fictional feed, enable **iCloud sync** and privately invite phone B. Enabling sync uploads existing personal records too. Do not enable it on a phone with private history you do not intend to share. Accept on B, sync and run [checks A–F](Verification.md). Verify receipt and a reverse change on both phones. No one should pre-create zones, records, subscriptions or a share in Console.
-7. Where Apple permits inspection for the current test account, check the Production **private** zone on A and **shared** zone on B. Look for `MilkTapPersonalV1`, a `current` head, the test feed and the system zone share. The host registers a content-available database subscription in the applicable scope, `family-private-v1` on A and `family-shared-v1` on B. Verify registration in the account's subscription view where available. The app shows a background-update warning on registration failure and retries on the next exchange. Test unsolicited receipt with the other phone backgrounded. Manual refresh verifies exchange only. Console team membership does not give access to arbitrary users' private data.
+7. Where Apple permits inspection for the current test account, check the Production **private** zone on A and **shared** zone on B. Look for `MilkTapPersonalV1`, a `current` head, the test feed, the feeding-day setting and the system zone share. The host registers a content-available database subscription in the applicable scope, `family-private-v1` on A and `family-shared-v1` on B. Verify registration in the account's subscription view where available. The app shows a background-update warning on registration failure and retries on the next exchange. Test unsolicited receipt with the other phone backgrounded. Manual refresh verifies exchange only. Console team membership does not give access to arbitrary users' private data.
 
 The app creates a custom zone named `MilkTapPersonalV1` in the owner's private database. Participants access it in their own shared database. The name isolates real history from both prior samples and the development lab while reusing the same schema. A zone-wide `CKShare` uses Apple's reserved share record name, public permission `.none` and one private read/write participant. There are no public database writes, query indexes, server credentials or custom push providers.
+
+## Shared reporting day
+
+The [preference exchange](../ios/App/Cloud/FeedingDayExchange.swift) runs after session exchange. It uses the owner's existing private zone and the participant's corresponding shared zone. Only the owner creates the initial setting. The payload holds the format version (1), minutes after midnight (0–1439), named reporting time zone, logical revision and mutation UUID. No user or feed identifiers are required. The widget reads the local App Group copy. A new participant uses the local clock temporarily if the owner has yet to publish a zone.
+
+An unbound log follows the device time zone. On initial creation, the owner's device supplies the reporting zone. It remains fixed for this iCloud history, preserving local daylight saving rules there even when a partner travels. Both partners may edit the minute. The earlier private choice is restored when a participant leaves. Notification and display preferences stay local.
+
+The App Group keeps pending edits scoped to the account, owner and zone. New edits increment the last observed revision. The higher revision wins, with the lexicographically greater mutation UUID breaking ties. A conditional CloudKit write retries collisions against fresh state up to three times. Acknowledgement only clears the matching edit. The change token and a durable refresh flag are stored together, so consuming the feed page cannot lose a pending settings read. Interrupted edits can resume only on the same authorised history.
+
+After a deployment, open the updated owner app first, enable or resume sync, and verify the shared setting on both phones via **Sync now**. Confirm the same day boundary in different device zones. See the [Phase 3 checks](Verification.md#phase-3-feeding-trends).
 
 ## Build and storage boundaries
 

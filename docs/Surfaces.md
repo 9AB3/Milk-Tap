@@ -16,9 +16,9 @@ Existing Compact and paired widgets keep their identifiers. If you installed **M
 
 | Display | Between feeds | During a feed |
 | --- | --- | --- |
-| Home Screen, small | Last side, elapsed time since the start, duration, Left and Right | Current side, live timer, previous feed summary when available, Switch and Stop |
-| Home Screen, medium | Small layout details plus start time | Current side, live timer, previous side, duration and elapsed time, Switch and Stop |
-| Home Screen, large | Medium layout details plus side totals and the next reminder if enabled | Live timer, current and previous side totals, previous feed summary, Switch and Stop |
+| Home Screen, small | Last side, time since start, rolling count and duration where space permits, Left and Right | Current side and timer, rolling count, Switch and Stop |
+| Home Screen, medium | Last feed and both counts, Left and Right | Current timer and both counts, Switch and Stop |
+| Home Screen, large | Both counts, duration, side totals, reminder if enabled, seven days and controls | Current side totals, both counts, seven days, Switch and Stop |
 | Lock Screen, Compact | Last side and elapsed time, Left and Right | Current side and total time, Switch and Stop |
 | Left Panel | Last side, Left | Current side, Switch |
 | Right Panel | Elapsed time, upcoming local reminder when enabled, Right | Total time, Stop |
@@ -35,6 +35,12 @@ Existing Compact and paired widgets keep their identifiers. If you installed **M
 - Anyone nearby may see displayed details. iOS can require authentication, redact private fields, delay a widget refresh or decline a Live Activity. After restarting the phone, unlock it once to make protected storage available.
 - Starting a feed locally requests a Live Activity when enabled. For a feed started on the other phone, open Milk Tap and tap **Show Live Activity** when available. A received switch updates an existing activity. Stop or discard ends it. Dismissing a card leaves the timer running. There is no separate Live Activity push service.
 - Pausing sync keeps the current history on the device. To end access, use **Settings → Share feeding history → Manage sharing**. The owner can stop sharing and the participant can leave. Once lost access is detected, the participant’s earlier local history returns, the app refreshes widgets and removes the shared activity. The owner keeps the shared history. A phone that is offline or showing a cached view may still display old details.
+
+## Feeding counts on the Home Screen
+
+Tap the count or graph to open [Feeding Trends](FeedingTrends.md). Small widgets use a widget-wide destination outside the buttons. Larger widgets use separate links. The local URL `milktap://trends` contains no history and cannot start or stop a feed. **Show last feed** controls all frequency details. Hidden or unreadable history supplies no counts or graph.
+
+Known starts, 24-hour expirations, day boundaries, reporting midnights and reminders are scheduled from one history snapshot up to 48 hours ahead. A limit on entries protects the extension after a large import. iOS can defer reloads, restrict locked displays or retain older snapshots. Opening the app gives the latest local calculation.
 
 ## When devices differ
 

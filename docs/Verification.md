@@ -76,7 +76,23 @@ On A choose **Settings → Share feeding history → Manage sharing → Remove p
 
 Confirm A keeps the shared history. Add a new entry on A and confirm it stays inaccessible to B, including through the old link. Both local trackers must still function offline. After another connection, repeat with **Manage sharing → Leave sharing** on B. Separately, pause **iCloud sync** and verify membership is retained while changes queue. Pausing alone does not revoke access.
 
-### Physical test log
+### Phase 3 feeding trends
+
+Use authorised fictional histories. Update in place and leave existing widgets installed. Check the [shared setting](CloudKit.md) before the two-phone trials.
+
+| Trial | Expected result | Observed |
+| --- | --- | --- |
+| Upgrade during a feed, switch twice and stop | The original start survives. Both eligible counts rise only once. Discarding a subsequent start removes it. | |
+| Set 6 am and add a 5:50–6:15 am feed, then choose midnight | The entry and its full duration move to the later reporting day. Actual start, end, alarm and rolling count stay unchanged. | |
+| Wait across a boundary and an exact 24-hour expiry without recording | The appropriate live metric updates. Record WidgetKit delay separately. | |
+| Browse empty, previous and current months, including January | Arrows and swiping the heading work. Future months are unavailable. Tapping or dragging on the graph and using the day arrows select matching entries. | |
+| Edit, delete and undo an overnight feed, then restore a protected export | Home, selected day, average, chart and widgets agree with unique sessions. Each next-date entry is labelled. | |
+| Use all three Home Screen sizes, turn details off and restart while locked | Tapping counts opens trends without a timer action. Buttons still work after authentication. Hidden counts and graphs disappear. Check privacy in tinted mode as well. | |
+| Set A to 5:30 am. Change B's device time zone, then sync | Both show the same named zone, grouping and month. Reminders and privacy remain independent. | |
+| Set both phones offline, change both preferences and create a feed, then reconnect and reopen | Both converge on one setting and one copy of the feed. Leaving restores the original private preference. Check that pending invitations also survive upgrades. | |
+| Enable VoiceOver, Reduce Motion, large text and dark mode | Counts, day selection, editor, picker and timer controls remain understandable and reachable. | |
+
+## Physical test log
 
 Use one real-time reference and the same units on both phones. Keep reports free of names, Apple Account details, invitation URLs, passphrases, payloads, personal logs and identifying screenshots. Record only observable events. Use **unobserved** where a surface was hidden and **timeout** where an expected update failed to appear within the observation window.
 

@@ -2,6 +2,10 @@
 
 **Use Update in TestFlight and keep Milk Tap installed.** The ordinary tracker, history, timer, reminders and widgets continue to use the same local file. No import, iCloud connection or partner invitation is needed to update. Deleting the app risks losing local history. The tracker file is excluded from device backups.
 
+## Feeding preferences on upgrade
+
+The App Group file keeps the same schema version and adds optional settings. An absent feeding-day setting reads as 6 am. Existing timestamps, durations, reminders and timers are never shifted to implement that boundary. The app rebuilds statistics from the history in use, including authorised imports. Encrypted history exports remain independent of preferences. Update both phones and check the [one additional CloudKit type](CloudKit.md) for shared preference sync. Leave existing widget installations and partner connections in place.
+
 ## Before and after the update
 
 1. If the current build supports **Settings → iCloud and data → Export Feeding History**, make a [protected copy](Backup.md) of completed feeds. Keep the passphrase separately and verify the file opens. Exports exclude running timers. An in-place update preserves an active timer.

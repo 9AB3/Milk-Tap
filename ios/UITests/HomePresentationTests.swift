@@ -39,6 +39,10 @@ final class HomePresentationTests: XCTestCase {
         app.launchEnvironment["MILK_TAP_SCREENSHOTS"] = "1"
         app.launch()
         XCTAssertTrue(app.staticTexts["summary.sinceStart"].waitForExistence(timeout: 10))
+        for metric in ["home.today", "home.rolling"] {
+            XCTAssertTrue(app.buttons[metric].waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons[metric].label.isEmpty)
+        }
         for id in ["feed.left", "feed.right"] {
             let control = app.buttons[id]
             XCTAssertTrue(control.isHittable)

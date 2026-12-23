@@ -28,6 +28,10 @@ This build can send actual feeding history to iCloud with consent. To try the wo
 - **Private iCloud history** — Open the gear icon → **Settings → iCloud and data → iCloud sync**. Read the disclosure and choose **Enable sync** only if you want existing and future feeds, including any active timer, stored in your Apple Account. If iCloud already has a partner, choose **Keep separate** to leave sync off. Choose **Sync and share** only if you intend to add this phone’s records to that shared history.
 - **Shared tracking** — Follow the steps below. Both people can start, switch, stop, edit and delete feeds in the same history. An edit or deletion affects both phones after sync. The owner controls who has access. Each phone chooses its own reminders and Lock Screen visibility.
 
+## Feeding frequency
+
+Tap either home count to open [Feeding Trends](FeedingTrends.md). Verify the start minute in **Settings → Feeding preferences**, the monthly graph, the historical editor and all three Home Screen sizes. For connected histories the owner seeds the reporting time zone. Both partners can change the day start after the [schema update](CloudKit.md). Run the [device trials](Verification.md#phase-3-feeding-trends).
+
 ## Connect two iPhones in Milk Tap
 
 1. **Owner** — Open **Settings → Share feeding history → Invite Partner**. If prompted, choose **Enable iCloud sync**, review the disclosure and tap **Enable sync**. This can upload existing history before you invite anyone.
@@ -68,7 +72,7 @@ Report device models, iOS versions, build number, steps and delays. Please omit 
 
 Milk Tap records manually entered breastfeeding times, breast sides, side changes and durations. It has no HealthKit integration, separate account system or developer-operated server. Local tracking works without signing in. For a one-phone test use Left, Switch and Stop on the home screen, then tap the saved history row to edit it. Please use fictional entries on test devices.
 
-The optional iCloud feature handles actual feeding records. On a new installation, sync requires confirmation in Settings → iCloud and data → iCloud sync → Enable sync, or acceptance of a private invitation. Existing and future feeds, including the current timer, edits and deletions, can sync. The app uses Apple's production CloudKit private and shared databases. It grants no public database or public link access. The owner can grant one partner read/write access to all earlier and future shared feeds. Each iPhone keeps its own reminder and display preferences.
+The optional iCloud feature handles actual feeding records. On a new installation, sync requires confirmation in Settings → iCloud and data → iCloud sync → Enable sync, or acceptance of a private invitation. Existing and future feeds, including the current timer, edits and deletions, can sync. The app uses Apple's production CloudKit private and shared databases. It grants no public database or public link access. The owner can grant one partner read/write access to all earlier and future shared feeds. The feeding day start and named reporting time zone sync with the history. Counts are calculated locally. Each iPhone keeps its own reminder and display preferences.
 
 For the two-phone test, use two iPhones on the same build with different iCloud accounts. On the first phone open Settings → Share feeding history → Invite Partner. Enable iCloud sync if prompted. Enter the second account’s email or phone number, tap Invite Partner, review the permissions and confirm Invite Partner. Apple resolves the recipient. Use the iOS share sheet to send the private link directly to the second phone. If dismissed, tap Send invitation. Open the iCloud link on the second phone, review the sender and access, choose Keep separate or Merge copies for any completed local feeds, then tap Accept invitation. Copies can remain with the owner when the partner leaves.
 
