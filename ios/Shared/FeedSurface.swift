@@ -60,11 +60,14 @@ struct FeedSurface: Sendable {
         counts = index.flatMap { FeedWidgetCounts(index: $0, now: now, family: family) }
     }
 
-    var leftButton: FeedCommand { running ? .change : .left }
+    var paused: Bool { current?.pausedAt != nil }
+    var leftButton: FeedCommand { paused ? .resume : (running ? .change : .left) }
     var rightButton: FeedCommand { running ? .stop : .right }
 
     func allows(_ command: FeedCommand) -> Bool {
-        available && lab == SharedTracker.isCloudLab && command.startsFeed != running
+        guard available, lab == SharedTracker.isCloudLab else { return false }
+        if paused { return command == .resume || command == .stop }
+        return command != .resume && command.startsFeed != running
     }
 
     func intent(_ command: FeedCommand) -> FeedIntent {

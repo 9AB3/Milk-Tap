@@ -127,6 +127,7 @@ struct SampleRecipe: Codable, Equatable, Sendable {
             guard let stepBegan, Segment.validDate(stepBegan),
                   stepBegan.timeIntervalSince1970.rounded() == stepBegan.timeIntervalSince1970,
                   SampleClock.day(of: timer.revision) == day,
+                  !timer.isPaused, timer.sideBreaks == nil,
                   timer.side == currentSide, timer.sideStart == stepStart,
                   timer.segments == completed else { throw TrackerError.invalidSync }
         case (.stopped, .completed(let feed)):

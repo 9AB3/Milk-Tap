@@ -27,7 +27,7 @@ enum FeedArchive {
 
     static func encode(_ feeds: [Feed]) throws -> Data {
         try validate(feeds, now: nil)
-        let data = try JSONEncoder().encode(Payload(format: "MilkTap", version: 1, feeds: feeds))
+        let data = try JSONEncoder().encode(Payload(format: "MilkTap", version: feeds.contains { !$0.breaks.isEmpty } ? 2 : 1, feeds: feeds))
         guard data.count <= maxBytes else { throw Failure.tooLarge }
         return data
     }
@@ -36,7 +36,7 @@ enum FeedArchive {
         guard data.count <= maxBytes else { throw Failure.tooLarge }
         guard let payload = try? JSONDecoder().decode(Payload.self, from: data),
               payload.format == "MilkTap" else { throw Failure.invalid }
-        guard payload.version == 1 else { throw Failure.unsupported }
+        guard payload.version == 1 || payload.version == 2 else { throw Failure.unsupported }
         try validate(payload.feeds, now: now)
         return payload.feeds
     }

@@ -39,12 +39,13 @@ struct WidgetGuide: View {
                     Label("Milk Tap · Right", systemImage: "drop.fill").font(.headline)
                     Text("08:32").font(.largeTitle.weight(.semibold)).monospacedDigit()
                     Text("Left 05:00    Right 03:32").font(.subheadline)
-                    exampleActions(["Switch", "Stop"])
+                    exampleActions(["Switch", "Pause", "Stop"])
                 }
                 .padding()
                 .frame(maxWidth: .infinity)
                 .background(Color.milkTint, in: RoundedRectangle(cornerRadius: 22))
                 .accessibilityElement(children: .combine)
+                Text("Use Pause in Milk Tap, the Live Activity or a medium or large Home Screen widget. Resume continues on the same side. Stop while paused saves up to the pause. Update both phones before using Pause.")
                 Text("If a timer doesn’t appear automatically, open Milk Tap and tap Show Live Activity when available.")
                 partnerNote
                 if #available(iOS 18, *) {

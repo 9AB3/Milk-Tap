@@ -89,7 +89,9 @@ private struct ReviewRow: View {
                 details(current, title: "Current")
             }
             details(conflict.other, title: overlap ? "Overlapping feed" : "Other version")
-            if conflict.other.timer != nil && !model.state.isSample {
+            if let paused = conflict.other.timer?.pausedAt {
+                Text("Paused at \(FeedFormat.time(paused))")
+            } else if conflict.other.timer != nil && !model.state.isSample {
                 DatePicker("Finish time", selection: $end, in: ...Date())
             }
             if overlap {

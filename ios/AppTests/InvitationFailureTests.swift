@@ -47,9 +47,9 @@ final class InvitationFailureTests: XCTestCase {
             (.zoneNotFound, .account, "iCloud history"),
             (.userDeletedZone, .save, "iCloud history"),
             (.notAuthenticated, .lookup, "Apple Account in Settings"),
-            (.missingEntitlement, .account, "TestFlight"),
-            (.badContainer, .account, "TestFlight"),
-            (.badDatabase, .account, "TestFlight"),
+            (.missingEntitlement, .account, "contact support"),
+            (.badContainer, .account, "contact support"),
+            (.badDatabase, .account, "contact support"),
             (.alreadyShared, .save, "already exists"),
             (.serverRejectedRequest, .save, "couldn’t confirm")
         ]

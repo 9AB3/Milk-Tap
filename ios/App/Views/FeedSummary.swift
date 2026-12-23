@@ -104,7 +104,7 @@ struct FeedSummary: View {
     @ViewBuilder
     private func activeStatus(_ active: ActiveFeed, now: Date) -> some View {
         HStack {
-            Text("Feeding on the \(active.side.rawValue)")
+            Text(active.isPaused ? "Paused on the \(active.side.rawValue)" : "Feeding on the \(active.side.rawValue)")
                 .font(.headline)
             Spacer()
             Button {
@@ -126,14 +126,19 @@ struct FeedSummary: View {
                 Button("Keep feeding", role: .cancel) {}
             }
         }
-        timer(from: active.start)
+        totalTimer(active)
             .font(.system(.largeTitle, design: .rounded, weight: .semibold))
             .monospacedDigit()
             .accessibilityLabel("Total feeding time")
-            .accessibilityValue(timer(from: active.start))
+            .accessibilityValue(totalTimer(active))
             .accessibilityIdentifier("summary.total")
         Text("Started at \(FeedFormat.time(active.start))")
             .font(.subheadline)
+        if let pausedAt = active.pausedAt {
+            Label("Paused at \(FeedFormat.time(pausedAt)) · Break excluded", systemImage: "pause.fill")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color.milkSage)
+        }
         if !active.segments.isEmpty {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 26) { sideTimers(active, now: now) }.fixedSize()
@@ -152,6 +157,11 @@ struct FeedSummary: View {
         }
     }
 
+    private func totalTimer(_ active: ActiveFeed) -> Text {
+        if let paused = active.pausedAt { return Text(FeedFormat.timer(active.elapsed(at: paused))) }
+        return timer(from: active.timerOrigin)
+    }
+
     private func timer(from start: Date) -> Text {
         Text(timerInterval: start...max(start, .distantFuture), countsDown: false)
     }
@@ -160,7 +170,7 @@ struct FeedSummary: View {
         ForEach(Side.allCases, id: \.self) { side in
             HStack(spacing: 6) {
                 Text(side.displayName)
-                if side == active.side {
+                if side == active.side && !active.isPaused {
                     timer(from: active.timerStart(on: side))
                 } else {
                     Text(FeedFormat.timer(active.duration(on: side, at: now)))

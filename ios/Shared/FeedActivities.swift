@@ -10,6 +10,9 @@ struct FeedAttributes: ActivityAttributes, Sendable {
         let revision: UUID
         let side: Side
         let start: Date
+        let timerOrigin: Date?
+        let pausedAt: Date?
+        var clockStart: Date { timerOrigin ?? start }
         let sideTimerStart: Date
         let otherSideSeconds: Int
 
@@ -17,6 +20,8 @@ struct FeedAttributes: ActivityAttributes, Sendable {
             self.revision = revision
             side = active.side
             start = active.start
+            timerOrigin = active.timerOrigin
+            pausedAt = active.pausedAt
             sideTimerStart = active.timerStart(on: active.side)
             otherSideSeconds = Int(active.duration(on: active.side.opposite, at: active.sideStart))
         }

@@ -131,7 +131,37 @@ struct SyncRecord: Identifiable, Codable, Equatable, Sendable {
               previous.segments.count < segments.count,
               segments.starts(with: previous.segments) else { return false }
         let next = segments[previous.segments.count]
-        return next.side == previous.side && next.start == previous.sideStart
+        guard next.side == previous.side, next.start == previous.sideStart,
+              (next.breaks ?? []).starts(with: previous.sideBreaks ?? []) else { return false }
+        guard let pausedAt = previous.pausedAt else { return true }
+        return next.end == pausedAt || next.breaks?.contains { $0.start == pausedAt } == true
+    }
+}
+
+/// Keep the original wire format for ordinary feeds. A pre-pause build
+/// must reject unfamiliar timing data instead of silently stripping breaks
+/// and saving a longer feed. No CloudKit fields or record IDs change.
+extension SyncRecord {
+    private struct TimedPayload: Codable {
+        let version: Int
+        let session: SyncRecord
+    }
+
+    func cloudPayload() throws -> Data {
+        let needsBreaks = timer?.isPaused == true || timer?.sideBreaks != nil ||
+            (timer?.segments ?? feed?.segments ?? []).contains { $0.breaks != nil }
+        let encoder = JSONEncoder()
+        if needsBreaks { return try encoder.encode(TimedPayload(version: 2, session: self)) }
+        return try encoder.encode(self)
+    }
+
+    static func fromCloudPayload(_ data: Data) throws -> SyncRecord {
+        let decoder = JSONDecoder()
+        if let wrapper = try? decoder.decode(TimedPayload.self, from: data) {
+            guard wrapper.version == 2 else { throw TrackerError.invalidSync }
+            return wrapper.session
+        }
+        return try decoder.decode(SyncRecord.self, from: data)
     }
 }
 
@@ -335,6 +365,8 @@ struct FeedHistory: Codable, Equatable, Sendable {
         // Two taps on the same segment should switch only once.
         if let lhs = displaced.timer, let rhs = winner.timer, lhs.start == rhs.start,
            lhs.side == rhs.side, lhs.segments.count == rhs.segments.count,
+           lhs.isPaused == rhs.isPaused, lhs.sideBreaks == rhs.sideBreaks,
+           lhs.segments.last?.breaks == rhs.segments.last?.breaks,
            lhs.segments.dropLast() == rhs.segments.dropLast() { return }
         alternatives[displaced.mutationID] = displaced
     }

@@ -25,6 +25,7 @@ struct Preferences: Codable, Equatable, Sendable {
 
 enum TrackerError: Error, Equatable, LocalizedError {
     case accountChanged, alreadyRunning, staleTimer, historyChanged, missingFeed, invalidDuration, invalidSegments
+    case invalidBreak, tooManyBreaks
     case futureFeed, tooManySegments, invalidInterval, unreadableRecords, storageUnavailable, invalidSync
 
     var errorDescription: String? {
@@ -34,6 +35,8 @@ enum TrackerError: Error, Equatable, LocalizedError {
         case .staleTimer: return "The timer changed. Check the current side and try again."
         case .historyChanged: return "This feed changed on another device. Check your history and try again."
         case .missingFeed: return "That feed is no longer in your history."
+        case .invalidBreak: return "Keep each break within its original feeding side and away from a switch."
+        case .tooManyBreaks: return "This feed has reached 256 breaks. Stop to save it."
         case .invalidDuration: return "Each side must end after it starts. Check the times and your iPhone clock."
         case .invalidSegments: return "Choose a starting side and keep the switches in order with no gaps."
         case .tooManySegments: return "A feed can have up to 255 switches. Stop this feed before starting another."
@@ -48,6 +51,7 @@ enum TrackerError: Error, Equatable, LocalizedError {
 
 enum TrackerAction: Equatable, Sendable {
     case start(Side)
+    case pause(UUID), resume(UUID)
     case switchSide(UUID)
     case stop(UUID)
     case discard(UUID)
@@ -261,6 +265,16 @@ struct TrackerState: Codable, Equatable, Sendable {
                 guard Segment.validDate(now) else { throw TrackerError.invalidDuration }
                 history.track(ActiveFeed(side: side, start: now), at: now)
             }
+        case let .pause(revision), let .resume(revision):
+            guard !isSample, var current = active, current.revision == revision else {
+                throw TrackerError.staleTimer
+            }
+            if case .pause = action {
+                try current.pause(at: now)
+            } else {
+                try current.resume(at: now)
+            }
+            history.track(current, at: now)
         case let .switchSide(revision):
             guard var current = active, current.revision == revision else { throw TrackerError.staleTimer }
             let boundary = isSample ? current.sideStart.addingTimeInterval(SampleClock.switchInterval) : now

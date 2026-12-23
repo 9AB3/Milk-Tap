@@ -172,3 +172,30 @@ final class FeedIntentTests: XCTestCase {
         XCTAssertEqual(FeedSurface(state).side, .left)
     }
 }
+
+extension FeedIntentTests {
+    func testPauseAndResumeTravelBetweenWidgetAndLiveActivity() throws {
+        let idle = FeedSurface(try store.read())
+        XCTAssertNotNil(try idle.intent(.right).apply(to: store, at: start))
+        let running = FeedSurface(try store.read())
+        let pause = FeedIntent(.pause, revision: running.revision, fromActivity: true)
+        let frozenAt = start.addingTimeInterval(60)
+        XCTAssertNotNil(try pause.apply(to: store, at: frozenAt))
+        XCTAssertNil(try pause.apply(to: store, at: frozenAt))
+        let frozen = FeedSurface(try store.read())
+        XCTAssertEqual(frozen.current?.pausedAt, frozenAt)
+        XCTAssertEqual(frozen.leftButton, .resume)
+        XCTAssertFalse(frozen.allows(.change))
+        XCTAssertNil(try frozen.intent(.change).apply(to: store, at: frozenAt))
+        XCTAssertNil(try running.intent(.stop).apply(to: store, at: frozenAt))
+        let resume = frozen.intent(.resume)
+        XCTAssertNotNil(try resume.apply(to: store, at: start.addingTimeInterval(180)))
+        XCTAssertNil(try resume.apply(to: store, at: start.addingTimeInterval(181)))
+        let resumed = FeedSurface(try store.read())
+        XCTAssertEqual(resumed.current?.start, start)
+        XCTAssertEqual(resumed.current?.clockStart, start.addingTimeInterval(120))
+        XCTAssertNil(resumed.current?.pausedAt)
+        XCTAssertNotNil(try resumed.intent(.stop).apply(to: store, at: start.addingTimeInterval(240)))
+        XCTAssertEqual(try store.read().feeds.first?.duration, 120)
+    }
+}

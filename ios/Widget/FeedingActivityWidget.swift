@@ -49,16 +49,16 @@ struct FeedingActivityWidget: Widget {
                     .padding(.top, 4)
                 }
             } compactLeading: {
-                SideMark(side: state.side)
+                SideMark(side: state.side, paused: state.pausedAt != nil)
             } compactTrailing: {
-                LiveClock(start: state.start)
+                LiveClock(start: state.clockStart, pausedAt: state.pausedAt)
                     .font(.caption.bold())
                     .minimumScaleFactor(0.7)
                     .frame(width: 54)
                     .multilineTextAlignment(.trailing)
                     .privacySensitive()
             } minimal: {
-                SideMark(side: state.side)
+                SideMark(side: state.side, paused: state.pausedAt != nil)
             }
             .keylineTint(FeedPalette.sage)
         }
@@ -95,7 +95,7 @@ private struct SideLabel: View {
         VStack(alignment: .leading, spacing: 1) {
             Label("Milk Tap", systemImage: "drop.fill")
                 .font(.caption.weight(.medium))
-            Text(state.side == .left ? "Feeding left" : "Feeding right")
+            Text(state.pausedAt != nil ? "Paused · \(state.side.rawValue)" : "Feeding \(state.side.rawValue)")
                 .font(.headline)
                 .privacySensitive()
         }
@@ -107,14 +107,18 @@ private struct SideLabel: View {
 
 private struct SideMark: View {
     let side: Side
+    let paused: Bool
 
     var body: some View {
-        Text(side == .left ? "L" : "R")
+        Group {
+            if paused { Image(systemName: "pause.fill") }
+            else { Text(side == .left ? "L" : "R") }
+        }
             .font(.system(.caption, design: .rounded, weight: .heavy))
             .frame(width: 20, height: 20)
             .background(side == .left ? FeedPalette.sage : FeedPalette.rose, in: Circle())
             .foregroundStyle(FeedPalette.surface)
-            .accessibilityLabel(side == .left ? "Feeding on the left" : "Feeding on the right")
+            .accessibilityLabel(paused ? "Feed paused" : "Feeding on the \(side.rawValue)")
             .privacySensitive()
     }
 }
@@ -123,12 +127,11 @@ private struct TotalClock: View {
     let state: LiveState
 
     var body: some View {
-        LiveClock(start: state.start)
+        LiveClock(start: state.clockStart, pausedAt: state.pausedAt)
             .font(.system(.largeTitle, design: .rounded, weight: .semibold))
             .minimumScaleFactor(0.65)
             .multilineTextAlignment(.trailing)
             .accessibilityLabel("Total feeding time")
-            .accessibilityValue(Text(state.start, style: .timer))
             .privacySensitive()
     }
 }
@@ -138,14 +141,22 @@ private struct FeedActions: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            button(.change, icon: "arrow.triangle.2.circlepath", tint: FeedPalette.sage)
-            button(.stop, icon: "stop.fill", tint: FeedPalette.rose)
+            if state.pausedAt == nil {
+                button(.change, tint: FeedPalette.sage)
+                button(.pause, tint: FeedPalette.ink)
+            } else {
+                button(.resume, tint: FeedPalette.sage)
+            }
+            button(.stop, tint: FeedPalette.rose)
         }
     }
 
-    private func button(_ command: FeedCommand, icon: String, tint: Color) -> some View {
+    private func button(_ command: FeedCommand, tint: Color) -> some View {
         Button(intent: FeedIntent(command, revision: state.revision, fromActivity: true)) {
-            Label(command.buttonTitle, systemImage: icon)
+            ViewThatFits(in: .horizontal) {
+                Label(command.buttonTitle, systemImage: command.icon).fixedSize()
+                Text(command.buttonTitle)
+            }
                 .font(.headline)
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)

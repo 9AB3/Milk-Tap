@@ -35,6 +35,9 @@ struct HomeFeedContent: View {
                     }
                     HStack(spacing: small ? 6 : 10) {
                         action(surface.leftButton, surface: surface, tint: FeedPalette.sage)
+                        if surface.running && !surface.paused && !small {
+                            action(.pause, surface: surface, tint: FeedPalette.ink)
+                        }
                         action(surface.rightButton, surface: surface, tint: FeedPalette.rose)
                     }
                     .layoutPriority(1)
@@ -136,15 +139,14 @@ struct HomeFeedContent: View {
                             .widgetAccentable()
                             .accessibilityHidden(true)
                     }
-                    Text(surface.running ? "Feeding \(side.rawValue)" : "Last feed · \(name(side))")
+                    Text(surface.paused ? "Paused · \(name(side))" : (surface.running ? "Feeding \(side.rawValue)" : "Last feed · \(name(side))"))
                 }
                 .foregroundStyle(FeedPalette.sage)
                 .font(small ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                 Group {
                     if let current = surface.current {
-                        LiveClock(start: current.start)
+                        LiveClock(start: current.clockStart, pausedAt: current.pausedAt)
                             .accessibilityLabel("Total feeding time")
-                            .accessibilityValue(Text(current.start, style: .timer))
                     } else if let last = surface.last {
                         elapsed(last)
                             .accessibilityLabel("Time since the last feed started")
@@ -237,8 +239,8 @@ struct HomeFeedContent: View {
 
     private func action(_ command: FeedCommand, surface: FeedSurface, tint: Color) -> some View {
         let label = HStack(spacing: 6) {
-            if !small && !command.startsFeed {
-                Image(systemName: command == .change ? "arrow.triangle.2.circlepath" : "stop.fill")
+            if !small && !command.startsFeed && (large || surface.paused) {
+                Image(systemName: command.icon)
             }
             Text(command.buttonTitle)
         }

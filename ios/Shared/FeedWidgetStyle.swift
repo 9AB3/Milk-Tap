@@ -2,11 +2,24 @@
 import SwiftUI
 
 extension FeedCommand {
+    var icon: String {
+        switch self {
+        case .change: "arrow.triangle.2.circlepath"
+        case .pause: "pause.fill"
+        case .resume: "play.fill"
+        case .stop: "stop.fill"
+        case .left: "arrow.left"
+        case .right: "arrow.right"
+        }
+    }
+
     var buttonTitle: String {
         switch self {
         case .left: "Left"
         case .right: "Right"
         case .change: "Switch"
+        case .pause: "Pause"
+        case .resume: "Resume"
         case .stop: "Stop"
         }
     }
@@ -16,6 +29,8 @@ extension FeedCommand {
         case .left: "Start feeding on the left"
         case .right: "Start feeding on the right"
         case .change: "Switch feeding side"
+        case .pause: "Pause feed"
+        case .resume: "Resume feed"
         case .stop: "Stop and save feed"
         }
     }
@@ -25,9 +40,10 @@ extension FeedCommand {
 /// holds the display at zero if another phone's start lies in the future.
 struct LiveClock: View {
     let start: Date
+    var pausedAt: Date? = nil
 
     var body: some View {
-        Text(timerInterval: start...max(start, Date.distantFuture), countsDown: false)
+        Text(timerInterval: start...max(start, Date.distantFuture), pauseTime: pausedAt, countsDown: false)
             .monospacedDigit()
             .lineLimit(1)
     }
@@ -53,7 +69,7 @@ struct SideTotals: View {
                 .fontWeight(side == state.side ? .bold : .regular)
                 .layoutPriority(1)
             if state.side == side {
-                LiveClock(start: state.sideTimerStart)
+                LiveClock(start: state.sideTimerStart, pausedAt: state.pausedAt)
             } else {
                 Text(Duration.seconds(state.otherSideSeconds).formatted(.time(pattern: .minuteSecond)))
                     .monospacedDigit()

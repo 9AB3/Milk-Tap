@@ -77,6 +77,8 @@ private extension FeedCommand {
         case .change:
             guard current.running, let side = current.side else { return "Switch Side" }
             return side == .left ? "Switch to Right" : "Switch to Left"
+        case .pause: return "Pause Feed"
+        case .resume: return "Resume Feed"
         case .stop: return "Stop Feed"
         }
     }

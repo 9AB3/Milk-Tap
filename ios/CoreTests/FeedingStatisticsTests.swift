@@ -409,3 +409,29 @@ extension FeedingStatisticsTests {
         XCTAssertEqual(stats.duration(on: day, now: now), 6000)
     }
 }
+
+extension FeedingStatisticsTests {
+    func testPauseAcrossSixAMKeepsOriginalDayAndExcludesBreakFromDuration() throws {
+        let start = try date("2026-05-01T05:55:00Z")
+        var state = TrackerState()
+        try state.apply(.start(.right), now: start)
+        try state.apply(.pause(XCTUnwrap(state.active).revision), now: start.addingTimeInterval(120))
+        func check(_ seconds: Double, duration: Double) throws {
+            let now = start.addingTimeInterval(seconds)
+            let stats = FeedingStatistics(state: state, timeZone: utc)
+            let summary = stats.summary(at: now)
+            XCTAssertEqual(summary.today, 0)
+            XCTAssertEqual(summary.previous, 1)
+            XCTAssertEqual(summary.rolling, 1)
+            XCTAssertEqual(stats.month(containing: now, now: now).total, 0)
+            let day = summary.week[5]
+            XCTAssertEqual(stats.month(containing: day.start, now: now).total, 1)
+            XCTAssertEqual(stats.duration(on: day, now: now), duration)
+        }
+        try check(600, duration: 120)
+        try state.apply(.resume(XCTUnwrap(state.active).revision), now: start.addingTimeInterval(600))
+        try check(720, duration: 240)
+        try state.apply(.stop(XCTUnwrap(state.active).revision), now: start.addingTimeInterval(720))
+        try check(900, duration: 240)
+    }
+}

@@ -52,6 +52,14 @@ struct FeedEditor: View {
                 }
                 .listRowBackground(Color.milkSurface)
 
+                if !draft.breaks.isEmpty {
+                    Section("Breaks excluded from feeding time") {
+                        ForEach(draft.breaks, id: \.start) { gap in
+                            LabeledContent(FeedFormat.time(gap.start), value: FeedFormat.duration(gap.duration))
+                        }
+                    }
+                    .listRowBackground(Color.milkSurface)
+                }
                 if (try? draft.feed.validate()) != nil {
                     Section {
                         ForEach(Side.allCases, id: \.self) { side in
@@ -185,10 +193,12 @@ private struct FeedDraft {
     var start: Date
     var end: Date
     var switches: [Switch]
+    let breaks: [FeedBreak]
 
     init(_ original: Feed?, now: Date = Date()) {
         let minute = Date(timeIntervalSince1970: floor(now.timeIntervalSince1970 / 60) * 60)
         id = original?.id ?? UUID()
+        breaks = original?.breaks ?? []
         firstSide = original?.segments.first?.side ?? .left
         start = original?.start ?? minute.addingTimeInterval(-600)
         end = original?.end ?? minute
@@ -206,11 +216,18 @@ private struct FeedDraft {
 
     var feed: Feed {
         let boundaries = [start] + switches.map(\.time) + [end]
-        let segments = boundaries.indices.dropLast().map { index in
+        // Keep each original break exactly once, even in an invalid draft.
+        // Validation rejects a boundary inside a break instead of dropping it.
+        var segments = boundaries.indices.dropLast().map { index in
             Segment(
                 side: index.isMultiple(of: 2) ? firstSide : firstSide.opposite,
                 start: boundaries[index], end: boundaries[index + 1]
             )
+        }
+        for gap in breaks {
+            let index = segments.lastIndex { $0.start < gap.start } ?? 0
+            let existing = segments[index].breaks ?? []
+            segments[index].breaks = existing + [gap]
         }
         return Feed(id: id, segments: segments)
     }

@@ -136,15 +136,14 @@ private struct TrackerFace: View {
             if surface.running {
                 HStack(spacing: 4) {
                     if panel != .right {
-                        Text(panel == .left ? "Feeding \(title)" : title)
+                        Text(surface.paused ? "Paused · \(title)" : (panel == .left ? "Feeding \(title)" : title))
                             .fontWeight(.heavy)
                             .layoutPriority(1)
                     }
                     if panel != .left {
-                        LiveClock(start: start)
+                        LiveClock(start: surface.current?.clockStart ?? start, pausedAt: surface.current?.pausedAt)
                             .multilineTextAlignment(panel == .right ? .center : .trailing)
                             .accessibilityLabel("Total feeding time")
-                            .accessibilityValue(Text(start, style: .timer))
                     }
                 }
             } else {

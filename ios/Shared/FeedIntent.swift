@@ -2,11 +2,11 @@ import AppIntents
 import Foundation
 
 enum FeedCommand: String, AppEnum {
-    case left, right, change, stop
+    case left, right, change, pause, resume, stop
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = "Feed control"
     static let caseDisplayRepresentations: [FeedCommand: DisplayRepresentation] = [
-        .left: "Left", .right: "Right", .change: "Switch", .stop: "Stop"
+        .left: "Left", .right: "Right", .change: "Switch", .pause: "Pause", .resume: "Resume", .stop: "Stop"
     ]
 
     var startsFeed: Bool { self == .left || self == .right }
@@ -76,9 +76,17 @@ struct FeedIntent: LiveActivityIntent {
             case .left, .right:
                 guard state.active == nil else { return }
                 try state.apply(.start(command == .left ? .left : .right), now: timestamp)
-            case .change, .stop:
-                guard let current = state.active?.revision else { return }
-                try state.apply(command == .stop ? .stop(current) : .switchSide(current), now: timestamp)
+            case .change, .pause, .resume, .stop:
+                guard let timer = state.active else { return }
+                let action: TrackerAction
+                switch command {
+                case .pause where !timer.isPaused: action = .pause(timer.revision)
+                case .resume where timer.isPaused: action = .resume(timer.revision)
+                case .change where !timer.isPaused: action = .switchSide(timer.revision)
+                case .stop: action = .stop(timer.revision)
+                default: return
+                }
+                try state.apply(action, now: timestamp)
             }
             changed = true
         }

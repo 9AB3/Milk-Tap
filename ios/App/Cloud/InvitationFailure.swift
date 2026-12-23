@@ -280,7 +280,7 @@ struct InvitationFailure: Error, Equatable, Sendable {
         case .accountChanged:
             ("Account changed", "Your Apple Account changed. Reconnect with the original account before trying again.")
         case .configuration:
-            ("Configuration error", "Sharing is unavailable in this build. Update Milk Tap or report the technical details in TestFlight.")
+            ("Configuration error", "Sharing is unavailable in this build. Update Milk Tap on both phones. If sharing still fails, contact support with the technical details.")
         case .paused:
             ("Sync paused", "Enable iCloud sync on this iPhone before inviting your partner.")
         case .timedOut:

@@ -47,7 +47,7 @@ struct SampleFeedIntent: LiveActivityIntent {
                   !fromActivity || (state.settings.liveActivities && view.current != nil)
             else { return }
             if let active = state.active {
-                guard !command.startsFeed else { return }
+                guard command == .change || command == .stop else { return }
                 try state.apply(command == .stop ? .stop(active.revision) : .switchSide(active.revision))
             } else {
                 guard command.startsFeed else { return }

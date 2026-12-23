@@ -104,7 +104,7 @@ struct CloudKitZone: ZoneTransport {
     static func decode(_ record: CKRecord) throws -> SyncRecord {
         guard record.recordType == recordType, let data = record["payload"] as? Data,
               data.count <= 900_000,
-              let event = try? JSONDecoder().decode(SyncRecord.self, from: data),
+              let event = try? SyncRecord.fromCloudPayload(data),
               event.id.uuidString == record.recordID.recordName, (try? event.validate()) != nil
         else { throw CloudFailure.invalidRecord }
         return event
@@ -253,7 +253,7 @@ struct ZoneExchange {
         let writes: [CKRecord] = try submitted.map { value in
             let id = recordID(value.id)
             let record = remote[id] ?? CKRecord(recordType: CloudKitZone.recordType, recordID: id)
-            record["payload"] = try JSONEncoder().encode(value) as NSData
+            record["payload"] = try value.cloudPayload() as NSData
             return record
         }
         // A start that arrived during the fetch may be outside this batch.

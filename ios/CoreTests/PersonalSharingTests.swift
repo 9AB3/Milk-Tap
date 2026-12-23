@@ -26,8 +26,8 @@ final class PersonalSharingTests: XCTestCase {
     private func transmit(_ source: inout TrackerState, to recipient: inout TrackerState) throws {
         let batch = source.pendingChanges
         for record in batch { try record.validate(samples: false) }
-        let wire = try JSONEncoder().encode(batch)
-        let page = try JSONDecoder().decode([SyncRecord].self, from: wire)
+        let wire = try batch.map { try $0.cloudPayload() }
+        let page = try wire.map(SyncRecord.fromCloudPayload)
         try recipient.merge(page, for: XCTUnwrap(recipient.binding), lastPage: true)
         try source.acknowledge(batch, for: XCTUnwrap(source.binding))
         try recipient.validate()
@@ -358,5 +358,115 @@ final class PersonalSharingTests: XCTestCase {
             XCTAssertEqual(production, before)
             XCTAssertEqual(samples, sampleBefore)
         }
+    }
+}
+
+extension PersonalSharingTests {
+    func testPartnerPausesOwnerResumesAndPartnerFinishesOneFeed() throws {
+        var a = try connected(owner)
+        var b = try connected(guest)
+        try a.apply(.start(.right), now: eight)
+        let started = try XCTUnwrap(a.active)
+        try transmit(&a, to: &b)
+        try b.apply(.pause(started.revision), now: time(5))
+        try transmit(&b, to: &a)
+        a = try restart(a)
+        let frozen = try XCTUnwrap(a.active)
+        XCTAssertEqual(frozen.elapsed(at: time(15)), 300)
+        XCTAssertEqual(frozen.duration(on: .right, at: time(15)), 300)
+        XCTAssertTrue(a.feeds.isEmpty)
+        XCTAssertThrowsError(try a.apply(.stop(started.revision), now: time(15)))
+        XCTAssertThrowsError(try a.apply(.switchSide(frozen.revision), now: time(15)))
+        try a.apply(.resume(frozen.revision), now: time(15))
+        try a.apply(.switchSide(XCTUnwrap(a.active).revision), now: time(17))
+        try a.apply(.pause(XCTUnwrap(a.active).revision), now: time(20))
+        try transmit(&a, to: &b)
+        try b.apply(.resume(XCTUnwrap(b.active).revision), now: time(25))
+        let resumed = try XCTUnwrap(b.active)
+        XCTAssertEqual(resumed.timerOrigin, time(15))
+        XCTAssertEqual(resumed.timerStart(on: .left), time(22))
+        try b.apply(.stop(resumed.revision), now: time(28))
+        try transmit(&b, to: &a)
+        XCTAssertEqual(a.feeds, b.feeds)
+        XCTAssertTrue(a.conflicts.isEmpty)
+        XCTAssertTrue(b.conflicts.isEmpty)
+        XCTAssertEqual(a.feeds.count, 1)
+        let saved = try XCTUnwrap(a.feeds.first)
+        XCTAssertEqual(saved.id, started.id)
+        XCTAssertEqual(saved.start, eight)
+        XCTAssertEqual(saved.end, time(28))
+        XCTAssertEqual(saved.duration, 13 * 60)
+        XCTAssertEqual(saved.duration(on: .right), 7 * 60)
+        XCTAssertEqual(saved.duration(on: .left), 6 * 60)
+        XCTAssertEqual(saved.elapsed(sinceStartAt: time(40)), 40 * 60)
+        let data = try FeedArchive.encode(a.feeds)
+        XCTAssertEqual(try FeedArchive.decode(data, now: time(40)), a.feeds)
+    }
+
+    func testPauseSurvivesDiskRestartAndStopUsesLastFeedingInstant() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TrackerStore(fileURL: directory.appendingPathComponent("personal.json"))
+        let paused = try store.update { state in
+            try state.apply(.settings(.init(remindersEnabled: true, intervalMinutes: 60, anchor: .end)))
+            try state.apply(.start(.left), now: eight)
+            try state.apply(.pause(XCTUnwrap(state.active).revision), now: time(8))
+        }
+        XCTAssertNil(paused.nextReminder(now: time(10)))
+        let reopened = TrackerStore(fileURL: store.fileURL)
+        let frozen = try XCTUnwrap(reopened.read().active)
+        XCTAssertTrue(frozen.isPaused)
+        XCTAssertEqual(frozen.elapsed(at: time(400)), 480)
+        let finished = try reopened.update { try $0.apply(.stop(frozen.revision), now: time(25)) }
+        XCTAssertEqual(finished.feeds.first?.end, time(8))
+        XCTAssertEqual(finished.feeds.first?.duration, 480)
+        XCTAssertEqual(finished.nextReminder(now: time(25)), time(68))
+        XCTAssertNil(finished.active)
+    }
+
+    func testBreakValidationRejectsStaleAndBackdatedActionsAndCorruptImports() throws {
+        var state = TrackerState()
+        try state.apply(.start(.left), now: eight)
+        let first = try XCTUnwrap(state.active)
+        XCTAssertThrowsError(try state.apply(.pause(first.revision), now: time(-1)))
+        try state.apply(.pause(first.revision), now: time(1))
+        let revision = try XCTUnwrap(state.active).revision
+        XCTAssertThrowsError(try state.apply(.pause(revision), now: time(2)))
+        XCTAssertThrowsError(try state.apply(.resume(revision), now: eight))
+        try state.apply(.resume(revision), now: time(3))
+        XCTAssertThrowsError(try state.apply(.resume(revision), now: time(4)))
+        XCTAssertThrowsError(try state.apply(.stop(XCTUnwrap(state.active).revision), now: time(2)))
+        try state.apply(.pause(XCTUnwrap(state.active).revision), now: time(4))
+        try state.apply(.resume(XCTUnwrap(state.active).revision), now: time(6))
+        try state.apply(.stop(XCTUnwrap(state.active).revision), now: time(7))
+        var feed = try XCTUnwrap(state.feeds.first)
+        XCTAssertEqual(feed.duration, 180)
+        feed.segments[0].breaks = [FeedBreak(start: time(1), end: time(4)), FeedBreak(start: time(3), end: time(5))]
+        XCTAssertThrowsError(try FeedArchive.encode([feed]))
+        feed.segments[0].breaks = [FeedBreak(start: time(1), end: time(8))]
+        XCTAssertThrowsError(try feed.validate())
+    }
+}
+
+extension PersonalSharingTests {
+    func testOldReadersCannotSilentlyOverwriteBreaks() throws {
+        var a = try connected(owner)
+        try a.apply(.start(.right), now: eight)
+        let original = try XCTUnwrap(a.pendingChanges.first)
+        XCTAssertEqual(try JSONDecoder().decode(SyncRecord.self, from: original.cloudPayload()), original)
+        func protected(_ device: TrackerState) throws {
+            let row = try XCTUnwrap(device.pendingChanges.first)
+            let data = try row.cloudPayload()
+            XCTAssertThrowsError(try JSONDecoder().decode(SyncRecord.self, from: data))
+            XCTAssertEqual(try SyncRecord.fromCloudPayload(data), row)
+        }
+        try a.apply(.pause(XCTUnwrap(a.active).revision), now: time(1))
+        try protected(a)
+        try a.apply(.resume(XCTUnwrap(a.active).revision), now: time(3))
+        try protected(a)
+        try a.apply(.switchSide(XCTUnwrap(a.active).revision), now: time(4))
+        try protected(a)
+        try a.apply(.stop(XCTUnwrap(a.active).revision), now: time(5))
+        try protected(a)
     }
 }

@@ -47,8 +47,8 @@ struct DayBreakdown: View {
             if !typeSize.isAccessibilitySize { Spacer(minLength: 6) }
             HStack(spacing: 5) {
                 Image(systemName: "timer").accessibilityHidden(true)
-                if let active {
-                    clock(start: active.start.addingTimeInterval(-(total - active.duration)))
+                if let active, let timer = active.active, !timer.isPaused {
+                    clock(start: timer.timerOrigin.addingTimeInterval(-(total - active.duration)))
                 } else {
                     Text(total == 0 ? "0 min" : FeedFormat.duration(total))
                 }
@@ -79,12 +79,12 @@ struct DayBreakdown: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(side(session)).foregroundStyle(Color.milkSecondary)
                     if session.active != nil {
-                        Text("Active").font(.caption.bold()).foregroundStyle(Color.milkRose)
+                        Text(session.active?.isPaused == true ? "Paused" : "Active").font(.caption.bold()).foregroundStyle(Color.milkRose)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if session.active != nil {
-                    clock(start: session.start)
+                if let timer = session.active, !timer.isPaused {
+                    clock(start: timer.timerOrigin)
                 } else {
                     Text(FeedFormat.duration(session.duration))
                 }

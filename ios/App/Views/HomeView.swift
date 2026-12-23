@@ -125,11 +125,20 @@ struct HomeView: View {
             }
             HStack(spacing: 12) {
                 if let active = model.state.active {
-                    control("Switch", symbol: "arrow.triangle.2.circlepath", color: .milkSage,
-                            hint: "Continue this feed on the \(active.side.opposite.rawValue)",
-                            action: .switchSide(active.revision))
+                    if active.isPaused {
+                        control("Resume", symbol: "play.fill", color: .milkSage,
+                                hint: "Continue this feed on the \(active.side.rawValue)",
+                                action: .resume(active.revision))
+                    } else {
+                        control("Switch", symbol: "arrow.triangle.2.circlepath", color: .milkSage,
+                                hint: "Continue this feed on the \(active.side.opposite.rawValue)",
+                                action: .switchSide(active.revision))
+                        control("Pause", symbol: "pause.fill", color: .milkInk,
+                                hint: "Hold this timer without ending the feed",
+                                action: .pause(active.revision))
+                    }
                     control("Stop", symbol: "stop.fill", color: .milkRose,
-                            hint: "End this feed and save it in history",
+                            hint: active.isPaused ? "Save this feed up to the pause" : "End this feed and save it in history",
                             action: .stop(active.revision))
                 } else {
                     control("Left", symbol: "arrow.left", color: .milkSage,
