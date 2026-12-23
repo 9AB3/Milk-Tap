@@ -45,14 +45,16 @@ final class HomePresentationTests: XCTestCase {
         }
         for id in ["feed.left", "feed.right"] {
             let control = app.buttons[id]
-            XCTAssertTrue(control.isHittable)
+            // The accessibility tree can precede the safe-area layout.
+            // Require a hit target without scrolling the content.
+            XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 10), id)
             XCTAssertFalse(control.label.isEmpty)
             XCTAssertGreaterThanOrEqual(control.frame.height, 44)
         }
         app.buttons["feed.right"].tap()
         app.buttons["feed.switch"].tap()
         let stop = app.buttons["feed.stop"]
-        XCTAssertTrue(stop.isHittable)
+        XCTAssertTrue(stop.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertGreaterThanOrEqual(stop.frame.height, 44)
         stop.tap()
         XCTAssertTrue(app.buttons["feed.undo"].waitForExistence(timeout: 5))

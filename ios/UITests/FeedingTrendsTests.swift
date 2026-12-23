@@ -22,8 +22,8 @@ final class FeedingTrendsTests: XCTestCase {
         let today = app.buttons["home.today"]
         let rolling = app.buttons["home.rolling"]
         XCTAssertTrue(today.waitForExistence(timeout: 15))
-        XCTAssertTrue(today.isHittable)
-        XCTAssertTrue(rolling.isHittable)
+        XCTAssertTrue(today.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        XCTAssertTrue(rolling.wait(for: \.isHittable, toEqual: true, timeout: 10))
         XCTAssertEqual(rolling.value as? String, "0 feeds")
         today.tap()
         XCTAssertTrue(app.staticTexts["trends.empty"].waitForExistence(timeout: 8))
