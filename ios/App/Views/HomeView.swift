@@ -5,6 +5,7 @@ struct HomeView: View {
     @ObservedObject var model: TrackerModel
     @Binding var route: AppRoute?
     @State private var editor: EditorRequest?
+    @State private var savedEdit: HistoryChange?
     @State private var lastChange: HistoryChange?
     @State private var feedbackTrigger = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -71,13 +72,14 @@ struct HomeView: View {
         }
         .tint(.milkSage)
         .sensoryFeedback(.impact(weight: .light), trigger: feedbackTrigger)
-        .sheet(item: $editor) { request in
+        .sheet(item: $editor, onDismiss: editorDismissed) { request in
             FeedEditor(original: request.original, feeds: model.statistics.completed) { result in
                 save(result, request: request)
             }
         }
         .onChange(of: model.state.binding) {
             lastChange = nil
+            savedEdit = nil
             editor = nil
         }
         .onChange(of: model.state.contentRevision) {
@@ -118,7 +120,7 @@ struct HomeView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 10) {
-            if let lastChange, lastChange.isValid(in: model.state) {
+            if route == nil, let lastChange, lastChange.isValid(in: model.state) {
                 undoBanner(lastChange)
             }
             HStack(spacing: 12) {
@@ -218,9 +220,18 @@ struct HomeView: View {
             model.errorMessage = nil
             return error ?? "Unable to save this change. Try again."
         }
-        remember(id, before: request.original, deleted: feed == nil)
+        // The edit is durable now. Avoid resizing both scroll views during
+        // dismissal, and start the undo window when it actually becomes usable.
+        savedEdit = HistoryChange(id: id, state: model.state, before: request.original,
+                                  deleted: feed == nil, extended: false)
         feedbackTrigger.toggle()
         return nil
+    }
+
+    private func editorDismissed() {
+        defer { savedEdit = nil }
+        guard let change = savedEdit, change.matches(model.state) else { return }
+        remember(change.id, before: change.before, deleted: change.deleted)
     }
 }
 
@@ -252,8 +263,12 @@ struct HistoryChange {
     }
 
     func isValid(in state: TrackerState, now: ContinuousClock.Instant = .now) -> Bool {
-        now < deadline && state.binding == binding && revision == state.contentRevision &&
-        mutation != nil && state.mutationID(for: id) == mutation
+        now < deadline && matches(state)
+    }
+
+    func matches(_ state: TrackerState) -> Bool {
+        state.binding == binding && revision == state.contentRevision &&
+            mutation != nil && state.mutationID(for: id) == mutation
     }
 
     var message: String {

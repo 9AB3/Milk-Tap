@@ -8,7 +8,9 @@ struct DayBreakdown: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        LazyVStack(spacing: 0) {
+        // Only the selected day's rows are passed in. Keep their layout
+        // stable while the editor dismisses over a scrolled chart.
+        VStack(spacing: 0) {
             summary
             if sessions.isEmpty {
                 Text(day.isTracked ? "No feeds recorded for this feeding day." : "No records for this feeding day.")

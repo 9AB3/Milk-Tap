@@ -62,11 +62,15 @@ final class PresentationTests: XCTestCase {
         try state.apply(.save(feed))
         let change = HistoryChange(id: feed.id, state: state, before: nil, deleted: false, extended: false)
         XCTAssertTrue(change.isValid(in: state))
+        XCTAssertTrue(change.matches(state))
         var partner = state
         var edit = feed
         edit.segments[1].end.addTimeInterval(90)
         try partner.apply(.save(edit))
         try state.merge(partner.pendingChanges, for: zone)
+        // A save followed by a partner correction during sheet dismissal
+        // must never offer undo against the newly received record.
+        XCTAssertFalse(change.matches(state))
         XCTAssertFalse(change.isValid(in: state))
         XCTAssertEqual(state.feeds, [edit])
     }

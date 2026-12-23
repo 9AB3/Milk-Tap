@@ -72,6 +72,8 @@ final class FeedingTrendsTests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'trends.edit.'")).firstMatch
         if !row.isHittable { app.swipeUp() }
         XCTAssertTrue(row.waitForExistence(timeout: 8))
+        let editedRow = app.buttons[row.identifier]
+        let originalLabel = editedRow.label
         row.tap()
         let save = app.buttons["editor.save"]
         XCTAssertTrue(save.waitForExistence(timeout: 8))
@@ -81,6 +83,8 @@ final class FeedingTrendsTests: XCTestCase {
         XCTAssertTrue(save.isEnabled)
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(editedRow.waitForExistence(timeout: 8))
+        XCTAssertNotEqual(editedRow.label, originalLabel)
         app.buttons["trends.current"].tap()
         XCTAssertTrue(app.buttons["trends.current"].waitForNonExistence(timeout: 6))
         XCTAssertEqual(month.label, current)
