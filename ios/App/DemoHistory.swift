@@ -15,7 +15,9 @@ enum DemoHistory {
         let now = Date()
         try store.update { state in
             guard state == TrackerState() else { return }
-            for (minutesAgo, first, second) in [(107, 8, 7), (258, 12, 0), (433, 9, 6), (604, 8, 0)] {
+            // Exercise the longer hour-and-minute text in every widget size.
+            let recent = scene == "widgets" ? 107 : 35
+            for (minutesAgo, first, second) in [(recent, 8, 7), (258, 12, 0), (433, 9, 6), (604, 8, 0)] {
                 let start = now.addingTimeInterval(Double(-minutesAgo * 60))
                 let boundary = start.addingTimeInterval(Double(first * 60))
                 var segments = [Segment(side: second > 0 ? .left : .right, start: start, end: boundary)]
@@ -37,12 +39,14 @@ enum DemoHistory {
                     try state.apply(.save(Feed(segments: [segment])))
                     start = index.dayStart(containing: start.addingTimeInterval(-1))
                 }
-            } else if ["trends", "widgets", "breakdown"].contains(scene ?? "") {
+            } else if ["home", "active", "trends", "widgets", "breakdown"].contains(scene ?? "") {
                 let calendar = Calendar(identifier: .gregorian)
                 let today = FeedingStatistics(state: state).dayStart(containing: now)
                 for offset in 1...65 where offset != 10 {
                     guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
-                    let count = [6, 8, 7, 9, 5, 7, 6, 8, 5, 8, 9, 7, 8][offset % 13]
+                    // Leave room for the recent overnight examples in the
+                    // previous day and keep its heading visible in the capture.
+                    let count = offset == 1 ? 5 : [6, 8, 7, 9, 5, 7, 6, 8, 5, 8, 9, 7, 8][offset % 13]
                     for number in 0..<count {
                         let start = day.addingTimeInterval(Double(900 + number * 5100))
                         let side: Side = number.isMultiple(of: 2) ? .left : .right

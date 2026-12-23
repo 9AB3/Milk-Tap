@@ -151,7 +151,12 @@ struct HomeFeedContent: View {
                             .accessibilityValue(elapsed(last))
                     }
                 }
-                .font(.system(small ? .title2 : large ? .largeTitle : .title, design: .rounded, weight: .semibold))
+                // The localised relative string can include hours, minutes
+                // and a suffix. Reserve the larger type for the numeric clock.
+                .font(.system(surface.running && !small ? (large ? .largeTitle : .title) : .title2,
+                              design: .rounded, weight: .semibold))
+                .allowsTightening(true)
+                .minimumScaleFactor(0.6)
                 .monospacedDigit()
                 if includeDuration, let last = surface.last {
                     if surface.running {

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import MilkTap
 
@@ -50,6 +51,53 @@ final class FeedingTrendPresentationTests: XCTestCase {
         for text in ["milktap://start", "milktap://trends/stop", "milktap://trends?feed=1",
                      "milktap://trends#record", "https://www.icloud.com/share/fixture"] {
             XCTAssertNil(AppRoute(url: try XCTUnwrap(URL(string: text))))
+        }
+    }
+
+    @MainActor
+    func testChartDrawsHistoricalAndCurrentBarsOnContinuousDayAxis() async throws {
+        let now = local(2025, 3, 6, hour: 17)
+        var feeds: [Feed] = []
+        for day in 1...6 {
+            for hour in 7...10 {
+                let start = local(2025, 3, day, hour: hour)
+                feeds.append(Feed(segments: [Segment(side: .left, start: start, end: start.addingTimeInterval(600))]))
+            }
+        }
+        let index = FeedingStatistics(feeds: feeds, timeZone: zone)
+        let page = index.month(containing: now, now: now)
+        let today = try XCTUnwrap(page.days.first(where: \.isCurrent))
+        for scheme in [ColorScheme.light, .dark] {
+            let view = MonthlyFeedChart(page: page, calendar: index.calendar, selected: today, select: { _ in })
+                .frame(width: 340)
+                .background(Color.milkSurface)
+                .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage)
+            let pixels = try XCTUnwrap(CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            pixels.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
+            let bytes = try XCTUnwrap(pixels.data).assumingMemoryBound(to: UInt8.self)
+            // Look for tall coloured columns. A legend, selection stripe,
+            // zero dots or a correct average line alone must never pass.
+            var greenColumns = 0, roseColumns = 0
+            for x in 0..<image.width {
+                var green = 0, rose = 0
+                for y in 0..<image.height {
+                    let offset = 4 * (y * image.width + x)
+                    let red = Int(bytes[offset]), g = Int(bytes[offset + 1]), blue = Int(bytes[offset + 2])
+                    if g - red > 28 && g - blue > 12 { green += 1 }
+                    if red - g > 28 && red - blue > 12 { rose += 1 }
+                }
+                if green > 65 { greenColumns += 1 }
+                if rose > 65 { roseColumns += 1 }
+            }
+            XCTAssertGreaterThanOrEqual(greenColumns, 15)
+            XCTAssertGreaterThanOrEqual(roseColumns, 3)
         }
     }
 

@@ -25,8 +25,10 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   mkdir -p "$RUNNER_TEMP/milk-tap-screens"
   export SIMCTL_CHILD_MILK_TAP_UI_TEST="$(uuidgen)"
   export SIMCTL_CHILD_MILK_TAP_SCREENSHOTS=1
+  export SIMCTL_CHILD_MILK_TAP_SCREEN=home
   xcrun simctl bootstatus "$device" -b
   xcrun simctl launch --terminate-running-process "$device" com.spectatore.MilkTap
+  sleep 8
   for appearance in light dark; do
     xcrun simctl ui "$device" appearance "$appearance"
     sleep 5
@@ -43,9 +45,14 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
       xcrun simctl io "$device" screenshot "$RUNNER_TEMP/milk-tap-screens/$appearance-$scene.png"
     done
   done
+  export SIMCTL_CHILD_MILK_TAP_SCREEN=active
+  export SIMCTL_CHILD_MILK_TAP_UI_TEST="$(uuidgen)"
+  xcrun simctl launch --terminate-running-process "$device" com.spectatore.MilkTap
+  sleep 15
+  xcrun simctl io "$device" screenshot "$RUNNER_TEMP/milk-tap-screens/dark-active.png"
   # Sample the main secondary screens in dark appearance on the same device.
   export SIMCTL_CHILD_MILK_TAP_PARTNER_UI_TEST=1
-  for scene in active editor settings partner guide controls export restore privacy; do
+  for scene in editor settings partner guide controls export restore privacy; do
     export SIMCTL_CHILD_MILK_TAP_UI_TEST="$(uuidgen)"
     export SIMCTL_CHILD_MILK_TAP_SCREEN="$scene"
     xcrun simctl launch --terminate-running-process "$device" com.spectatore.MilkTap

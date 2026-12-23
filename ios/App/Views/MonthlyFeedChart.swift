@@ -63,12 +63,13 @@ struct MonthlyFeedChart: View {
                         .accessibilityValue(average.formatted(.number.precision(.fractionLength(1))))
                 }
             }
-            .chartXScale(domain: 0.5...(last + 0.5))
+            // Leave a full day of room at each end for two-digit tick labels.
+            .chartXScale(domain: 0.0...(last + 1))
             .chartYScale(domain: 0.0...Double(top))
             .chartXAxis {
                 AxisMarks(values: xTicks) { value in
                     AxisValueLabel(centered: false, anchor: .top) {
-                        if let day = value.as(Double.self) { Text(Int(day).formatted()) }
+                        if let day = value.as(Double.self) { Text(Int(day).formatted()).fixedSize() }
                     }
                     .foregroundStyle(Color.milkSecondary)
                 }
@@ -120,8 +121,11 @@ struct MonthlyFeedChart: View {
         let label = ReportingFormat.date(day.start, calendar: calendar)
         let value = ReportingFormat.count(day.count) + (day.isCurrent ? " so far" : "")
         if day.count > 0 {
-            BarMark(x: .value("Feeding day", number(day)), y: .value("Feeds", Double(day.count)),
-                    width: .ratio(0.72))
+            // A continuous numeric scale has no categorical bands. Express
+            // each bar's width in days so sparse and dense months both render.
+            RectangleMark(xStart: .value("From", number(day) - 0.36),
+                          xEnd: .value("To", number(day) + 0.36),
+                          yStart: .value("Baseline", 0.0), yEnd: .value("Feeds", Double(day.count)))
                 .cornerRadius(2)
                 .foregroundStyle(color)
                 .accessibilityLabel(label)
