@@ -65,7 +65,11 @@ final class PartnerConsentTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         // No CloudKit entitlements in this offline Simulator configuration.
-        let failure = app.staticTexts["Sharing is unavailable in this build. Update Milk Tap on both phones. If sharing still fails, contact support with the technical details."]
+        // XCUIElementQuery's identifier subscript is limited to 128 characters.
+        // Match the full visible message, even when it wraps across lines.
+        let message = "Sharing is unavailable in this build. Update Milk Tap on both phones. " +
+            "If sharing still fails, contact support with the technical details."
+        let failure = app.staticTexts.matching(NSPredicate(format: "label == %@", message)).firstMatch
         XCTAssertTrue(failure.waitForExistence(timeout: 6))
         XCTAssertTrue(contact.waitForExistence(timeout: 5))
         XCTAssertEqual(contact.value as? String, address)
