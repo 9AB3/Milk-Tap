@@ -53,6 +53,40 @@ final class FeedingTrendPresentationTests: XCTestCase {
         }
     }
 
+    func testLongStoredHistoryKeepsStableRowsAndDayHeadersAcrossHistoricalEdit() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = TrackerStore(fileURL: directory.appendingPathComponent("history.json"))
+        let now = local(2025, 3, 4, hour: 8)
+        let state = try store.update { state in
+            for offset in 1...480 {
+                let date = now.addingTimeInterval(-Double(offset) * 10_800)
+                let segment = Segment(side: .left, start: date, end: date.addingTimeInterval(900))
+                try state.apply(.save(Feed(segments: [segment])), now: now)
+            }
+        }
+        let index = FeedingStatistics(state: state, timeZone: zone)
+        let rows = HistoryRows(feeds: index.completed)
+        XCTAssertEqual(rows.count, 480)
+        XCTAssertTrue(rows[0].beginsDay(in: index.calendar))
+        XCTAssertFalse(rows[1].beginsDay(in: index.calendar))
+        XCTAssertTrue(rows[2].beginsDay(in: index.calendar))
+        XCTAssertEqual(rows[1].interval, 10_800)
+        XCTAssertNil(rows.last?.interval)
+        var edit = rows[311].feed
+        edit.segments[0].side = .right
+        try store.update { try $0.apply(.save(edit), now: now) }
+        let reload = FeedingStatistics(state: try store.read(), timeZone: zone)
+        let updated = HistoryRows(feeds: reload.completed)
+        XCTAssertEqual(rows.map(\.id), updated.map(\.id))
+        XCTAssertEqual(updated[311].feed, edit)
+        let before = index.month(containing: edit.start, now: now)
+        let after = reload.month(containing: edit.start, now: now)
+        XCTAssertEqual(before, after)
+        let day = try XCTUnwrap(after.days.first { $0.start <= edit.start && edit.start < $0.end })
+        XCTAssertEqual(reload.sessions(on: day, now: now).first { $0.id == edit.id }?.feed, edit)
+    }
+
     @MainActor
     func testCachedHistoryChangesAfterImportCorrectionPreferenceAndDeletion() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

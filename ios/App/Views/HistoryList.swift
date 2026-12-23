@@ -25,38 +25,54 @@ struct HistoryList: View {
             .frame(maxWidth: .infinity)
             .background(Color.milkSurface, in: RoundedRectangle(cornerRadius: 22))
         } else {
-            let calendar = Calendar.current
-            // The prior start can be in another day. Pair the chronological
-            // neighbours before grouping rather than comparing within a section.
-            let rows = feeds.indices.map { index in
-                HistoryItem(feed: feeds[index], previous: index + 1 < feeds.count ? feeds[index + 1] : nil)
-            }
-            let days = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.feed.start) }
-            ForEach(days.keys.sorted(by: >), id: \.self) { day in
-                Section {
-                    ForEach(days[day] ?? []) { item in
-                        Button { edit(item.feed) } label: { HistoryRow(feed: item.feed, interval: item.interval) }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("Edit this feed")
-                            .accessibilityIdentifier("feed.edit.\(item.id.uuidString)")
+            // One lazy child per stable id. Avoid grouping and sorting
+            // the entire log into nested sections when an editor on
+            // another screen changes a single session.
+            ForEach(HistoryRows(feeds: feeds)) { item in
+                VStack(alignment: .leading, spacing: 12) {
+                    if item.beginsDay(in: .current) {
+                        Text(FeedFormat.day(item.feed.start))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Color.milkSecondary)
+                            .padding(.top, 6)
+                            .accessibilityAddTraits(.isHeader)
                     }
-                } header: {
-                    Text(FeedFormat.day(day))
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.milkSecondary)
-                        .padding(.top, 6)
-                        .accessibilityAddTraits(.isHeader)
+                    Button { edit(item.feed) } label: {
+                        HistoryRow(feed: item.feed, interval: item.interval)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Edit this feed")
+                    .accessibilityIdentifier("feed.edit.\(item.id.uuidString)")
                 }
             }
         }
     }
 }
 
-private struct HistoryItem: Identifiable {
-    let feed: Feed
-    let previous: Feed?
-    var id: UUID { feed.id }
-    var interval: TimeInterval? { previous.map { feed.interval(since: $0) } }
+/// A view over the newest-first index. Compute headers only as rows
+/// appear. Intervals still cross midnight and use the original starts.
+struct HistoryRows: RandomAccessCollection {
+    struct Item: Identifiable {
+        let feed: Feed
+        let newerStart: Date?
+        let older: Feed?
+        var id: UUID { feed.id }
+        var interval: TimeInterval? { older.map { feed.interval(since: $0) } }
+
+        func beginsDay(in calendar: Calendar) -> Bool {
+            guard let newerStart else { return true }
+            return !calendar.isDate(feed.start, inSameDayAs: newerStart)
+        }
+    }
+
+    let feeds: [Feed]
+    var startIndex: Int { feeds.startIndex }
+    var endIndex: Int { feeds.endIndex }
+    subscript(index: Int) -> Item {
+        Item(feed: feeds[index],
+             newerStart: index > startIndex ? feeds[index - 1].start : nil,
+             older: index + 1 < endIndex ? feeds[index + 1] : nil)
+    }
 }
 
 private struct HistoryRow: View {

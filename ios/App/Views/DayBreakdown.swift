@@ -22,6 +22,7 @@ struct DayBreakdown: View {
                 if let feed = session.feed {
                     Button { edit(feed) } label: { row(session) }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(spokenSummary(session))
                         .accessibilityHint("Edit this feed")
                         .accessibilityIdentifier("trends.edit.\(session.id.uuidString)")
                 } else {
@@ -107,6 +108,12 @@ struct DayBreakdown: View {
         }
         if let feed = session.feed { return feed.segments.count > 1 ? "Both" : feed.lastSide.displayName }
         return ""
+    }
+
+    private func spokenSummary(_ session: FeedingSession) -> String {
+        let time = ReportingFormat.time(session.start, calendar: calendar)
+        let start = calendar.isDate(session.start, inSameDayAs: day.start) ? time : "Next day, " + time
+        return [start, side(session), FeedFormat.duration(session.duration, spoken: true)].joined(separator: ", ")
     }
 
     private func clock(start: Date) -> some View {

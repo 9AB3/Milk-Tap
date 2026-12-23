@@ -10,7 +10,7 @@ enum DemoHistory {
         return env["MILK_TAP_SCREEN"]
     }
 
-    /// Used only by the screenshot job with a new temporary UI test container.
+    /// Only for screenshots and UI tests with disposable local stores.
     static func populate(_ store: TrackerStore) throws {
         let now = Date()
         try store.update { state in
@@ -25,13 +25,22 @@ enum DemoHistory {
                 }
                 try state.apply(.save(Feed(segments: segments)))
             }
-            // Isolated and never synced. Populate whole prior days so screenshots
-            // and navigation tests exercise the actual monthly calculation.
-            if ["trends", "widgets", "breakdown"].contains(scene ?? "") ||
-                ProcessInfo.processInfo.environment["MILK_TAP_TRENDS_UI_TEST"] == "1" {
+            if ProcessInfo.processInfo.environment["MILK_TAP_TRENDS_UI_TEST"] == "1" {
+                // Always give the navigation test two adjacent editable days
+                // in the previous reporting month, including on 1 January.
+                let index = FeedingStatistics(state: state)
+                let month = index.monthStart(containing: index.dayStart(containing: now))
+                var start = index.dayStart(containing: month)
+                for _ in 0..<2 {
+                    let time = start.addingTimeInterval(3600)
+                    let segment = Segment(side: .left, start: time, end: time.addingTimeInterval(900))
+                    try state.apply(.save(Feed(segments: [segment])))
+                    start = index.dayStart(containing: start.addingTimeInterval(-1))
+                }
+            } else if ["trends", "widgets", "breakdown"].contains(scene ?? "") {
                 let calendar = Calendar(identifier: .gregorian)
                 let today = FeedingStatistics(state: state).dayStart(containing: now)
-                for offset in 1...65 where offset != 10 || scene == nil {
+                for offset in 1...65 where offset != 10 {
                     guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
                     let count = [6, 8, 7, 9, 5, 7, 6, 8, 5, 8, 9, 7, 8][offset % 13]
                     for number in 0..<count {
