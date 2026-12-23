@@ -56,6 +56,23 @@ enum SharingValidation {
         guard let id else { return false }
         return id.zoneID == zone && id.recordName != CKRecordNameZoneWideShare
     }
+
+    static func confirmHierarchy(_ candidates: Set<CKRecord.ID>, results: CloudWrites.Results) throws -> Bool {
+        // A historical change may refer to a deleted share. Only unknownItem
+        // proves absence. Do not suppress transport errors as a negative check.
+        var found = false
+        for id in candidates {
+            guard let result = results[id] else { throw CloudFailure.invalidRecord }
+            do {
+                let record = try result.get()
+                guard record.recordID == id, record is CKShare else { throw CloudFailure.invalidRecord }
+                found = true
+            } catch let error as CKError where error.code == .unknownItem {
+                continue
+            }
+        }
+        return found
+    }
 }
 
 /// CloudKit can deliver a successful operation containing a failed item.

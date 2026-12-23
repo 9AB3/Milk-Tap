@@ -21,6 +21,35 @@ final class InvitationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
+    func testNestedDenialDetachesOnlyTheSharedLogAndPreservesItsPendingWork() async throws {
+        let cloud = coordinator()
+        let binding = SyncBinding(accountID: "guest", zoneName: SyncBinding.personalZone,
+                                  ownerName: "owner", shared: true)
+        try cloud.store.update {
+            try $0.joinSharedHistory(binding, includeLocal: false)
+            $0.choosePrivacy(true)
+            try $0.apply(.start(.left))
+        }
+        let combined = NSError(domain: CKErrorDomain, code: CKError.Code.partialFailure.rawValue, userInfo: [
+            CKPartialErrorsByItemIDKey: [
+                "head": NSError(domain: CKErrorDomain, code: CKError.Code.batchRequestFailed.rawValue),
+                "session": NSError(domain: CKErrorDomain, code: CKError.Code.permissionFailure.rawValue)
+            ]
+        ])
+        cloud.scheduleSync { throw ZoneWriteFailure(cause: combined, record: .session) }
+        await cloud.refresh()
+        let after = try cloud.store.read()
+        XCTAssertNil(after.binding)
+        XCTAssertNil(after.active)
+        XCTAssertEqual(after.quarantinedChangeCount, 1)
+        let failure = try XCTUnwrap(cloud.syncFailure)
+        XCTAssertTrue(failure.participantAccessDenied)
+        XCTAssertTrue(failure.details.contains("permissionFailure"))
+        XCTAssertTrue(failure.details.contains("Database · Shared"))
+        XCTAssertTrue(failure.details.contains("MilkTapSession"))
+    }
+
+    @MainActor
     func testCheckingAmbiguousCode12PreservesEvidenceAndDoesNotRetryTheWrite() async throws {
         for conflict in [false, true] {
             let cloud = coordinator()

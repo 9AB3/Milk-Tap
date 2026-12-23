@@ -179,19 +179,21 @@ extension CloudKitZone {
             try configuration.requireConsent(store, binding: binding)
             let page = try await db.recordZoneChanges(inZoneWith: zone, since: token,
                                                       desiredKeys: [], resultsLimit: 200)
+            var candidates = Set<CKRecord.ID>()
             for result in page.modificationResultsByID.values {
                 let record = try result.get().record
                 let candidate = record is CKShare ? record.recordID : record.share?.recordID
                 guard let candidate, SharingValidation.hierarchy(candidate, zone: zone) else { continue }
-                // A historical change can describe a share that no longer exists.
-                let current = try await db.records(for: [candidate], desiredKeys: [])
-                if let item = current[candidate], let live = try? item.get(), live is CKShare,
-                   live.recordID == candidate {
-                    try await verifyAccount()
-                    try configuration.requireConsent(store, binding: binding)
-                    return true
-                }
-                return false
+                candidates.insert(candidate)
+            }
+            if !candidates.isEmpty {
+                try await verifyAccount()
+                try configuration.requireConsent(store, binding: binding)
+                let current = try await db.records(for: Array(candidates), desiredKeys: [])
+                let found = try SharingValidation.confirmHierarchy(candidates, results: current)
+                try await verifyAccount()
+                try configuration.requireConsent(store, binding: binding)
+                if found { return true }
             }
             if !page.moreComing { break }
             token = page.changeToken

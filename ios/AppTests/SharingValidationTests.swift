@@ -72,6 +72,23 @@ final class SharingValidationTests: XCTestCase {
         XCTAssertThrowsError(try SharingValidation.writable([]))
     }
 
+    func testHierarchyProbeConfirmsOnlyLiveSharesAndReportsAnIncompleteRead() throws {
+        let stale = CKRecord.ID(recordName: "former-share", zoneID: zone)
+        let missing = Result<CKRecord, Error>.failure(cloud(.unknownItem))
+        XCTAssertFalse(try SharingValidation.confirmHierarchy([stale], results: [stale: missing]))
+        let root = record(CloudKitZone.headType, name: "current")
+        let live = CKShare(rootRecord: root)
+        XCTAssertTrue(try SharingValidation.confirmHierarchy([stale, live.recordID],
+                      results: [stale: missing, live.recordID: .success(live)]))
+        XCTAssertThrowsError(try SharingValidation.confirmHierarchy([stale], results: [:]))
+        for code in [CKError.Code.networkFailure, .permissionFailure] {
+            XCTAssertThrowsError(try SharingValidation.confirmHierarchy([stale],
+                                 results: [stale: .failure(cloud(code))])) {
+                XCTAssertEqual(($0 as? CKError)?.code, code)
+            }
+        }
+    }
+
     func testLookupRejectsPublicUsersAndRecognisesEachSelfInvitationSignal() throws {
         func lookup(_ user: String?, hasAccount: Bool = true, matches: Bool = false,
                     role: CKShare.ParticipantRole = .privateUser) throws -> InvitationIdentity {

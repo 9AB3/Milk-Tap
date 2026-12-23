@@ -168,12 +168,18 @@ final class CloudCoordinator: ObservableObject {
         guard invitationID == nil else { return }
         let id = UUID()
         invitationID = id
+        let checkedFailure = step == .recover ? invitation.failure : nil
         invitation.begin(flight == nil ? step : .queued)
         deadline = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(45)) } catch { return }
             guard let self, self.invitationID == id else { return }
             let stage = self.invitation.stage ?? .queued
-            self.invitation.fail(InvitationProblem.timedOut, at: stage)
+            if let checkedFailure, checkedFailure.stage == .save {
+                self.invitation.failedCheck(original: checkedFailure,
+                                             result: "Check timed out. Check your connection and try again.")
+            } else {
+                self.invitation.fail(InvitationProblem.timedOut, at: stage)
+            }
             self.invitationID = nil
             if stage != .queued { self.flight?.cancel() }
         }
@@ -292,8 +298,10 @@ final class CloudCoordinator: ObservableObject {
             case FeedingDaySyncError.awaitingOwner:
                 feedingDayIssue = "Waiting for the owner’s feeding day. Ask them to update and open Milk Tap, then sync again."
             default:
+                let failure = syncDiagnostic(error, shared: exchange.binding.shared, record: .feedingDay)
+                if exchange.binding.shared && failure.participantAccessDenied { throw failure }
                 feedingDayIssue = "The feeding day couldn’t sync. Your local setting is safe. Check iCloud and try Sync now."
-                syncFailure = syncDiagnostic(error, shared: exchange.binding.shared, record: .feedingDay)
+                syncFailure = failure
             }
         }
     }
@@ -630,7 +638,6 @@ final class CloudCoordinator: ObservableObject {
     private func handle(_ operationError: Error) {
         confirmedSync = nil
         let error = (operationError as? ZoneWriteFailure)?.cause ?? operationError
-        let code = (error as? CKError)?.code
         let reason = Self.message(error)
         let participant = (try? store.read().binding?.shared) == true
         switch error {
@@ -643,13 +650,14 @@ final class CloudCoordinator: ObservableObject {
             invitation.clearAccess()
         default: break
         }
-        if participant && (code == .userDeletedZone || code == .zoneNotFound || code == .permissionFailure ||
-                           code == .notAuthenticated) {
-            disconnect(reason)
+        let failure = syncDiagnostic(operationError, shared: participant)
+        if participant && failure.participantAccessDenied {
+            disconnect("Shared history is unavailable. Check your Apple Account and access before reconnecting.")
+            syncFailure = failure
             return
         }
         issue = reason
-        syncFailure = syncDiagnostic(operationError, shared: participant)
+        syncFailure = failure
         guard retries < 3, (try? store.read().syncEnabled) == true,
               let ck = error as? CKError, [.networkFailure, .networkUnavailable, .requestRateLimited,
                 .serviceUnavailable, .zoneBusy, .serverRecordChanged].contains(ck.code) else { return }
