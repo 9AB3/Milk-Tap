@@ -65,7 +65,7 @@ final class PartnerConsentTests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         // No CloudKit entitlements in this offline Simulator configuration.
-        let failure = app.staticTexts["Sharing is unavailable in this build. Update Milk Tap or report the technical details in TestFlight."]
+        let failure = app.staticTexts["Sharing is unavailable in this build. Update Milk Tap on both phones. If sharing still fails, contact support with the technical details."]
         XCTAssertTrue(failure.waitForExistence(timeout: 6))
         XCTAssertTrue(contact.waitForExistence(timeout: 5))
         XCTAssertEqual(contact.value as? String, address)
