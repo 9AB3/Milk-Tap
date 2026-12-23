@@ -12,59 +12,6 @@ enum FeedCommand: String, AppEnum {
     var startsFeed: Bool { self == .left || self == .right }
 }
 
-/// Only displayable values enter the timeline. A shared history without local
-/// permission must not even expose the presence of an active feed.
-struct FeedSurface: Sendable {
-    struct Completed: Equatable, Sendable {
-        let side: Side
-        let start: Date
-        let duration: TimeInterval
-        let left: TimeInterval
-        let right: TimeInterval
-
-        init(_ feed: Feed) {
-            side = feed.lastSide
-            start = feed.start
-            duration = feed.duration
-            left = feed.duration(on: .left)
-            right = feed.duration(on: .right)
-        }
-    }
-
-    let lab = SharedTracker.isCloudLab
-    let available: Bool
-    let revision: UUID
-    let current: FeedAttributes.ContentState?
-    let last: Completed?
-    let reminder: Date?
-
-    var running: Bool { current != nil }
-    var side: Side? { current?.side ?? last?.side }
-    var start: Date? { current?.start ?? last?.start }
-
-    init(_ state: TrackerState, now: Date = .now) {
-        available = !state.isSample && state.allowsActiveDetails
-        revision = available ? state.contentRevision : UUID()
-        current = available ? state.active.map {
-            FeedAttributes.ContentState($0, revision: state.contentRevision)
-        } : nil
-        let showLast = available && state.allowsWidgetDetails
-        last = showLast ? state.feeds.first.map(Completed.init) : nil
-        reminder = showLast ? state.nextReminder(now: now) : nil
-    }
-
-    var leftButton: FeedCommand { running ? .change : .left }
-    var rightButton: FeedCommand { running ? .stop : .right }
-
-    func allows(_ command: FeedCommand) -> Bool {
-        available && lab == SharedTracker.isCloudLab && command.startsFeed != running
-    }
-
-    func intent(_ command: FeedCommand) -> FeedIntent {
-        FeedIntent(command, revision: revision, lab: lab)
-    }
-}
-
 /// LiveActivityIntent directs execution to the app process, even for a button
 /// hosted in a widget. It also allows a user-initiated background activity start.
 struct FeedIntent: LiveActivityIntent {

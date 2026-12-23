@@ -33,7 +33,7 @@ struct WidgetGuide: View {
                 }
                 Text("Add Left Panel and Right Panel side by side. During a feed they become Switch and Stop.")
                 guideHeading("Home Screen")
-                Text("Touch and hold the Home Screen, choose Edit or + and add Milk Tap. Choose small, medium or large to see the last duration and track a feed.")
+                Text("Touch and hold the Home Screen, choose Edit or + and add Milk Tap. Small shows feeds in the last 24 hours. Medium adds the current feeding day. Large also charts seven days. Tap the counts to open Feeding Trends. Turning off Show last feed hides the counts and chart.")
                 guideHeading("Live Activity")
                 VStack(spacing: 10) {
                     Label("Milk Tap · Right", systemImage: "drop.fill").font(.headline)

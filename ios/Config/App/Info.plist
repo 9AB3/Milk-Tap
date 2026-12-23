@@ -4,6 +4,17 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Milk Tap</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.spectatore.MilkTap.trends</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>milktap</string>
+			</array>
+		</dict>
+	</array>
 	<key>MilkTapAppGroup</key>
 	<string>$(MILK_TAP_APP_GROUP)</string>
 	<key>MilkTapPrivacyURL</key>

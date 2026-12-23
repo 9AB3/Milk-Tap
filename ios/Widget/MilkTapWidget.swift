@@ -18,11 +18,6 @@ struct MilkTapWidgets: WidgetBundle {
     }
 }
 
-private struct FeedEntry: TimelineEntry {
-    let date: Date
-    let surface: FeedSurface?
-}
-
 private struct Provider: TimelineProvider {
     func placeholder(in context: Context) -> FeedEntry {
         // The gallery never reads the App Group. Use a throwaway example
@@ -34,31 +29,26 @@ private struct Provider: TimelineProvider {
             Segment(side: .left, start: start, end: start.addingTimeInterval(600)),
             Segment(side: .right, start: start.addingTimeInterval(600), end: start.addingTimeInterval(1500))
         ])), now: now)
-        return FeedEntry(date: now, surface: FeedSurface(preview, now: now))
-    }
-
-    private func snapshot() -> FeedEntry {
-        let surface = try? FeedSurface(SharedTracker.open().read())
-        return FeedEntry(date: .now, surface: surface)
+        return FeedEntry(date: now, surface: FeedSurface(preview, now: now, family: context.family))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (FeedEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : snapshot())
+        if context.isPreview { return completion(placeholder(in: context)) }
+        let now = Date()
+        let surface = try? FeedSurface(SharedTracker.open().read(), now: now, family: context.family)
+        completion(FeedEntry(date: now, surface: surface))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<FeedEntry>) -> Void) {
-        let entry = snapshot()
-        var entries = [entry]
-        // Another device may be slightly ahead. Don't show a countdown to
-        // a "last feed" until the local clock has caught up.
-        if let surface = entry.surface, let start = surface.last?.start, start > entry.date {
-            entries.append(FeedEntry(date: start, surface: surface))
+        let now = Date()
+        let entries = FeedEntry.timeline(from: now, family: context.family) {
+            try SharedTracker.open().read()
         }
-        if let surface = entry.surface, let reminder = surface.reminder, reminder > entry.date {
-            entries.append(FeedEntry(date: reminder, surface: surface))
-        }
-        // Relative labels and timers are updated by iOS between snapshots.
-        completion(Timeline(entries: entries, policy: .after(entry.date.addingTimeInterval(1800))))
+        // Keep the earlier safety refresh for delayed delivery. The system can
+        // show the known count changes even when this reload is deferred.
+        var refresh = now.addingTimeInterval(1800)
+        if entries.count == FeedEntry.limit, let last = entries.last { refresh = min(refresh, last.date) }
+        completion(Timeline(entries: entries, policy: .after(refresh)))
     }
 }
 
@@ -201,37 +191,5 @@ private struct TrackerFace: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(command.spokenLabel)
-    }
-}
-
-extension FeedCommand {
-    var buttonTitle: String {
-        switch self {
-        case .left: "Left"
-        case .right: "Right"
-        case .change: "Switch"
-        case .stop: "Stop"
-        }
-    }
-
-    var spokenLabel: String {
-        switch self {
-        case .left: "Start feeding on the left"
-        case .right: "Start feeding on the right"
-        case .change: "Switch feeding side"
-        case .stop: "Stop and save feed"
-        }
-    }
-}
-
-/// WidgetKit advances this timer without waking the app. The closed interval
-/// holds the display at zero if another phone's start lies in the future.
-struct LiveClock: View {
-    let start: Date
-
-    var body: some View {
-        Text(timerInterval: start...max(start, Date.distantFuture), countsDown: false)
-            .monospacedDigit()
-            .lineLimit(1)
     }
 }

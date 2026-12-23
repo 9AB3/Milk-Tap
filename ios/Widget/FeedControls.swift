@@ -45,11 +45,11 @@ private struct ControlProvider: ControlValueProvider {
     var previewValue: FeedSurface {
         var state = TrackerState()
         if !command.startsFeed { try? state.apply(.start(.left)) }
-        return FeedSurface(state)
+        return FeedSurface(controlsFor: state)
     }
 
     func currentValue() async throws -> FeedSurface {
-        try FeedSurface(SharedTracker.open().read())
+        try FeedSurface(controlsFor: SharedTracker.open().read())
     }
 }
 

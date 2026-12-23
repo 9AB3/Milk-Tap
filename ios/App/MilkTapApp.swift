@@ -30,7 +30,17 @@ struct MilkTapApp: App {
     }
 }
 
+enum AppRoute: Hashable {
+    case trends
+
+    init?(url: URL) {
+        guard url.absoluteString.lowercased() == "milktap://trends" else { return nil }
+        self = .trends
+    }
+}
+
 private struct LaunchView: View {
+    @State private var route: AppRoute?
     @State private var model: TrackerModel?
     @State private var problem: String?
     @Environment(\.scenePhase) private var phase
@@ -67,10 +77,10 @@ private struct LaunchView: View {
                 if let scene = DemoHistory.scene, scene != "active" {
                     DemoScreen(model: model, scene: scene)
                 } else {
-                    Dashboard(model: model)
+                    Dashboard(route: $route, model: model)
                 }
                 #else
-                Dashboard(model: model)
+                Dashboard(route: $route, model: model)
                 #endif
             } else if let problem {
                 ContentUnavailableView {
@@ -84,6 +94,9 @@ private struct LaunchView: View {
                 ProgressView("Opening Milk Tap").onAppear(perform: open)
             }
         }
+        .onOpenURL { url in
+            if let destination = AppRoute(url: url) { route = destination }
+        }
         .onChange(of: phase) { _, phase in
             if phase == .active && model == nil { open() }
         }
@@ -91,13 +104,20 @@ private struct LaunchView: View {
 }
 
 private struct Dashboard: View {
+    private struct ClockEvent: Equatable {
+        let date: Date?
+        let revision: Int
+    }
+    @State private var clockRevision = 0
+    @Binding var route: AppRoute?
     @ObservedObject var model: TrackerModel
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        let transition = phase == .active && model.readable ? model.statistics.nextTransition(after: Date()) : nil
         Group {
             if model.readable {
-                HomeView(model: model)
+                HomeView(model: model, route: $route)
                     .disabled(phase != .active)
                     .opacity(phase == .background ? 0 : 1)
             } else {
@@ -111,6 +131,26 @@ private struct Dashboard: View {
             }
         }
         .background(Color.milkBackground.ignoresSafeArea())
+        // Wake once for the next eligibility, expiry, midnight or feeding
+        // boundary. No polling or per-second work on historical sessions.
+        .task(id: ClockEvent(date: transition, revision: clockRevision)) {
+            guard let transition else { return }
+            do {
+                while transition.timeIntervalSinceNow > 0 {
+                    try await Task.sleep(for: .seconds(max(0.001, transition.timeIntervalSinceNow)))
+                }
+                try Task.checkCancellation()
+                model.objectWillChange.send()
+            } catch { return }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+            clockRevision += 1
+            model.reportingClockChanged()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            clockRevision += 1
+            model.reportingClockChanged()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             model.reload()
         }
@@ -132,7 +172,7 @@ private struct Dashboard: View {
             Button("Keep hidden", role: .cancel) { model.choosePrivacy(false) }
             Button("Show details") { model.choosePrivacy(true) }
         } message: {
-            Text("Anyone nearby may see sides, durations and time since the feed started, including on your Lock Screen. For shared feeds this also allows active timers and controls. Change this in Settings.")
+            Text("Anyone nearby may see counts, trends, sides, durations and time since the feed started, including on your Lock Screen. For shared feeds this also allows active timers and controls. Change this in Settings.")
         }
         .modifier(InvitationPresenter(model: model))
     }

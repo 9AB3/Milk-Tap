@@ -3,6 +3,7 @@ import UIKit
 
 struct HomeView: View {
     @ObservedObject var model: TrackerModel
+    @Binding var route: AppRoute?
     @State private var editor: EditorRequest?
     @State private var lastChange: HistoryChange?
     @State private var feedbackTrigger = false
@@ -11,19 +12,16 @@ struct HomeView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        let feeds = model.state.feeds
+        let feeds = model.statistics.completed
         NavigationStack {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        FeedSummary(model: model, last: feeds.first)
+                        FeedSummary(model: model) { route = .trends }
                             .id("summary")
                         SyncNotice(model: model)
                         historyHeader
-                        HistoryList(feeds: feeds) { feed in
-                            editor = EditorRequest(original: feed, mutation: model.state.mutationID(for: feed.id),
-                                                   binding: model.state.binding)
-                        }
+                        HistoryList(feeds: feeds, edit: edit)
                     }
                     .padding(.horizontal, 18)
                     .padding(.vertical, 16)
@@ -32,6 +30,17 @@ struct HomeView: View {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
                         proxy.scrollTo("summary", anchor: .top)
                     }
+                }
+            }
+            .navigationDestination(item: $route) { destination in
+                switch destination {
+                case .trends:
+                    FeedingTrends(model: model, edit: edit)
+                        .safeAreaInset(edge: .bottom) {
+                            if let lastChange, lastChange.isValid(in: model.state) {
+                                undoBanner(lastChange).padding(.horizontal, 18)
+                            }
+                        }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
@@ -63,7 +72,7 @@ struct HomeView: View {
         .tint(.milkSage)
         .sensoryFeedback(.impact(weight: .light), trigger: feedbackTrigger)
         .sheet(item: $editor) { request in
-            FeedEditor(original: request.original, feeds: model.state.feeds) { result in
+            FeedEditor(original: request.original, feeds: model.statistics.completed) { result in
                 save(result, request: request)
             }
         }
@@ -80,6 +89,11 @@ struct HomeView: View {
             catch { return }
             if lastChange?.revision == change.revision { lastChange = nil }
         }
+    }
+
+    private func edit(_ feed: Feed) {
+        editor = EditorRequest(original: feed, mutation: model.state.mutationID(for: feed.id),
+                               binding: model.state.binding)
     }
 
     private var historyHeader: some View {

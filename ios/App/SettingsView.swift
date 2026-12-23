@@ -10,6 +10,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+            FeedingPreferences(model: model, cloud: model.cloud)
             reminderSection
             lockScreenSection
             PartnerSection(model: model)
@@ -111,9 +112,9 @@ struct SettingsView: View {
             Text("Lock Screen")
         } footer: {
             if model.state.requiresActivePrivacy {
-                Text("Show last feed allows shared timers, sides, durations and controls on your widgets and Lock Screen. Anyone nearby may see them. Keep it off to hide details on this phone.")
+                Text("Show last feed allows shared timers, sides, durations, feeding counts, trends and controls on your widgets and Lock Screen. Anyone nearby may see them. Keep it off to hide details on this phone.")
             } else {
-                Text("Anyone nearby may see the last side and time since the feed started. During a feed, the widget shows the current side and timer.")
+                Text("Anyone nearby may see the last side, elapsed time, counts and trends. During a feed, the widget shows the current side and timer.")
             }
         }
         .listRowBackground(Color.milkSurface)
@@ -209,13 +210,13 @@ struct PrivacyNotice: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 section("On your iPhone", "Milk Tap and its widgets share a protected local file. Device backups exclude this file. Export your history before deleting the app or changing phones.")
-                section("On the Lock Screen", "Widgets and Live Activities can show sides and timers to people nearby. Change Show last feed and Live Activities in Milk Tap. You can also remove the widgets and control notifications on this iPhone.")
+                section("On the Lock Screen", "Widgets can show counts and trends. Widgets and Live Activities can show sides and timers to people nearby. Change Show last feed and Live Activities in Milk Tap. You can also remove the widgets and control notifications on this iPhone.")
                 if SharedTracker.isCloudLab {
                     section("Fictional data only", "This development build uses a separate history to test optional iCloud sync and partner invitations. Only use fictional feeds. Never import real history here.")
                     section("Partner access", "With your permission, your partner can see and change feeds and active timers. Deletions sync too. Removing a partner stops future access once detected. Copies they already exported remain outside Milk Tap.")
                 } else {
-                    section("Optional iCloud sync", "Feeds stay on this iPhone unless you enable sync or join a partner. Sync stores your feeding times, breast sides, durations, active timer, changes and deletion markers in a private iCloud history. Pausing leaves any existing copies there.")
-                    section("Partner access", "Apple looks up your partner’s Apple Account to restrict the invitation. Both of you can read, edit, export and delete previous and future shared feeds. Each iPhone keeps its own notification and display preferences.")
+                    section("Optional iCloud sync", "Feeds stay on this iPhone unless you enable sync or join a partner. Sync stores your feeding times, breast sides, durations, active timer, changes and deletion markers in a private iCloud history. iCloud also stores the feeding day start and reporting time zone. Counts and graphs are calculated on your iPhone. Pausing leaves existing copies in iCloud.")
+                    section("Partner access", "Apple looks up your partner’s Apple Account to restrict the invitation. Both of you can read, edit, export and delete previous and future shared feeds. Both partners can change the shared feeding day start. Each iPhone keeps its own notification and display preferences.")
                     section("Joining and leaving", "Keep your original log separate or add copies of completed feeds. When sharing ends the owner keeps the shared history. Your original history returns when your phone learns you’ve left. Unsent changes are set aside for an authorised rejoin.")
                     section("End access", "Use Manage Sharing to remove your partner or leave. Offline phones can show an older copy until they reconnect. Files, messages and screenshots already shared can’t be recalled.")
                 }

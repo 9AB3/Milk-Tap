@@ -3,17 +3,22 @@ import UserNotifications
 
 struct FeedSummary: View {
     @ObservedObject var model: TrackerModel
-    let last: Feed?
+    let openTrends: () -> Void
     @State private var discardRevision: UUID?
 
     var body: some View {
         // The timeline only invalidates the text. Re-read the clock instead of
         // rounding an immediately completed feed down to the previous minute.
-        TimelineView(.periodic(from: min(last?.start ?? .now, .now), by: 60)) { _ in
-            let now = Date()
-            VStack(alignment: .leading, spacing: 0) {
-                status(now: now)
-                reminder(now: now)
+        let index = model.statistics
+        let now = Date()
+        let last = index.lastCompleted(at: now)
+        VStack(alignment: .leading, spacing: 0) {
+            TimelineView(.periodic(from: last?.start ?? now, by: 60)) { _ in
+                status(last: last, now: Date())
+            }
+            frequency(index, now: now)
+            TimelineView(.everyMinute) { _ in
+                reminder(now: Date())
             }
         }
         .background(LinearGradient(
@@ -24,8 +29,50 @@ struct FeedSummary: View {
         .shadow(color: Color.milkInk.opacity(0.045), radius: 10, y: 3)
     }
 
+    private func frequency(_ index: FeedingStatistics, now: Date) -> some View {
+        let summary = index.summary(at: now)
+        let since = ReportingFormat.since(summary.dayStart, now: now, calendar: index.calendar)
+        return VStack(spacing: 0) {
+            Divider()
+            HStack(alignment: .top, spacing: 10) {
+                metric(summary.today, caption: since, id: "today")
+                Divider().padding(.vertical, 14)
+                metric(summary.rolling, caption: "Last 24 hours", id: "rolling")
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            Button(action: openTrends) {
+                HStack {
+                    Label("View feeding trends", systemImage: "chart.bar.fill")
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.milkSage)
+                .frame(minHeight: 46)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("home.trends")
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func metric(_ count: Int, caption: String, id: String) -> some View {
+        Button(action: openTrends) {
+            FeedMetric(value: count.formatted(), single: count == 1, caption: caption)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(caption)
+        .accessibilityValue(ReportingFormat.count(count))
+        .accessibilityHint("Opens Feeding Trends")
+        .accessibilityIdentifier("home." + id)
+    }
+
     @ViewBuilder
-    private func status(now: Date) -> some View {
+    private func status(last: Feed?, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             if let active = model.state.active {
                 activeStatus(active, now: now)
@@ -183,7 +230,7 @@ struct FeedSummary: View {
     private func reminderDescription(now: Date) -> String {
         guard model.state.settings.remindersEnabled else { return "Off" }
         guard model.state.active == nil else { return "After this feed" }
-        guard last != nil else { return "After first feed" }
+        guard model.statistics.lastCompleted(at: now) != nil else { return "After first feed" }
         guard let next = model.state.nextReminder(now: now) else { return "None scheduled" }
         return FeedFormat.reminder(next, now: now, shortToday: true)
     }

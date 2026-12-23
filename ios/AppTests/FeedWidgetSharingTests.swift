@@ -43,6 +43,7 @@ final class FeedWidgetSharingTests: XCTestCase {
         let remote = FeedSurface(try b.read())
         XCTAssertEqual(remote.current?.start, start)
         XCTAssertEqual(remote.current?.side, .left)
+        XCTAssertEqual(FeedSurface(try b.read(), now: start).counts?.rolling, 1)
         XCTAssertTrue(remote.allows(.stop))
         XCTAssertNotNil(try remote.intent(.stop).apply(to: b, at: stop))
         try send(b, to: a)
@@ -58,6 +59,7 @@ final class FeedWidgetSharingTests: XCTestCase {
             let surface = FeedSurface(try phone.read(), now: now)
             XCTAssertEqual(surface.last, last)
             XCTAssertEqual(surface.current?.side, .right)
+            XCTAssertEqual(surface.counts?.rolling, 2)
             XCTAssertEqual(surface.start, now)
             XCTAssertNil(surface.reminder)
         }
@@ -80,12 +82,14 @@ final class FeedWidgetSharingTests: XCTestCase {
         XCTAssertEqual(updated.last?.right, 600)
         XCTAssertEqual(updated.side, .right)
         XCTAssertEqual(updated.start, start)
+        XCTAssertEqual(FeedSurface(try a.read(), now: start).counts?.rolling, 1)
         try b.update { try $0.apply(.delete(feed.id)) }
         try send(b, to: a)
         let deleted = FeedSurface(try a.read())
         XCTAssertNil(deleted.last)
         XCTAssertNil(deleted.side)
         XCTAssertNil(deleted.start)
+        XCTAssertEqual(FeedSurface(try a.read(), now: start).counts?.rolling, 0)
     }
 
     func testSharedPrivacyRemovesEveryDetailAndBlocksEvenFreshCommands() throws {
@@ -106,6 +110,7 @@ final class FeedWidgetSharingTests: XCTestCase {
             XCTAssertFalse(hidden.running)
             XCTAssertNil(hidden.current)
             XCTAssertNil(hidden.last)
+            XCTAssertNil(hidden.counts)
             XCTAssertNil(hidden.reminder)
             XCTAssertNil(hidden.side)
             XCTAssertNil(hidden.start)

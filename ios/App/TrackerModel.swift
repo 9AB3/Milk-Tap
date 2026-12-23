@@ -18,6 +18,29 @@ final class TrackerModel: ObservableObject {
     private static var sampleInstance: TrackerModel?
     @Published private(set) var samples: TrackerModel?
 
+    // Re-index on actual history or reporting changes only. Wall clock
+    // movement is an input to queries, never a reason to rebuild the index.
+    private struct IndexKey: Equatable {
+        let revision: UUID
+        let binding: SyncBinding?
+        let minutes: Int
+        let zone: TimeZone
+    }
+    private var cachedStatistics: (IndexKey, FeedingStatistics)?
+    var statistics: FeedingStatistics {
+        let key = IndexKey(revision: state.contentRevision, binding: state.binding,
+                           minutes: state.feedingDayMinutes, zone: state.reportingTimeZone ?? .current)
+        if let cachedStatistics, cachedStatistics.0 == key { return cachedStatistics.1 }
+        let result = FeedingStatistics(state: state, timeZone: key.zone)
+        cachedStatistics = (key, result)
+        return result
+    }
+
+    func reportingClockChanged() {
+        objectWillChange.send()
+        if !store.samples { SharedTracker.refreshWidget() }
+    }
+
     var sharingModel: TrackerModel? {
         cloud.configured ? self : nil
     }
@@ -80,6 +103,7 @@ final class TrackerModel: ObservableObject {
     func activate() {
         // A widget action can finish while the application is suspended.
         reload(force: true)
+        objectWillChange.send()
         cloud.request()
         if !store.samples {
             attachSamples()
@@ -97,8 +121,11 @@ final class TrackerModel: ObservableObject {
             readable = true
             let changed = latest.contentRevision != state.contentRevision || state.binding != latest.binding ||
                 state.settings != latest.settings || state.needsPrivacyChoice != latest.needsPrivacyChoice
+            let reportingChanged = latest.feedingDayMinutes != state.feedingDayMinutes ||
+                latest.reportingTimeZone != state.reportingTimeZone
             if latest != state { state = latest }
             if changed || force { reconcile() }
+            else if reportingChanged { SharedTracker.refreshWidget() }
         } catch {
             readable = false
             errorMessage = error.localizedDescription
@@ -127,6 +154,23 @@ final class TrackerModel: ObservableObject {
             reload()
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    func setFeedingDay(_ minutes: Int) {
+        guard minutes != state.feedingDayMinutes else { return }
+        do {
+            let displayed = state
+            try commit {
+                guard $0.feedingDayMinutes == displayed.feedingDayMinutes,
+                      $0.reportingTimeZone == displayed.reportingTimeZone else { throw TrackerError.historyChanged }
+                try $0.setFeedingDayMinutes(minutes)
+            }
+            SharedTracker.refreshWidget()
+            cloud.request()
+        } catch {
+            reload()
+            errorMessage = error.localizedDescription
         }
     }
 
