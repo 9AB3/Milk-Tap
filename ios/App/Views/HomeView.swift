@@ -164,14 +164,21 @@ struct HomeView: View {
                 remember(previous.id, before: nil, deleted: false)
             }
         } label: {
-            ViewThatFits(in: .horizontal) {
-                Label(title, systemImage: symbol).fixedSize(horizontal: true, vertical: false)
-                Text(title).minimumScaleFactor(0.65).lineLimit(1)
+            // Keep one stable label and hit area per button. The three-action
+            // row and accessibility sizes reserve the full width for text.
+            HStack(spacing: 5) {
+                if !typeSize.isAccessibilitySize && (model.state.active == nil || model.state.active?.isPaused == true) {
+                    Image(systemName: symbol).accessibilityHidden(true)
+                }
+                Text(title)
+                    .lineLimit(1)
+                    .allowsTightening(true)
+                    .minimumScaleFactor(0.55)
             }
             .font(.system(.title3, design: .rounded, weight: .semibold))
             .foregroundStyle(Color.milkBackground)
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 68)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 68)
             .background(color, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .contentShape(Rectangle())
         }
