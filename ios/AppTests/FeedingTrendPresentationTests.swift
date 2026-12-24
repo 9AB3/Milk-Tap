@@ -84,20 +84,21 @@ final class FeedingTrendPresentationTests: XCTestCase {
             let bytes = try XCTUnwrap(pixels.data).assumingMemoryBound(to: UInt8.self)
             // Look for tall coloured columns. A legend, selection stripe,
             // zero dots or a correct average line alone must never pass.
-            var greenColumns = 0, roseColumns = 0
+            var purpleColumns = 0, berryColumns = 0
             for x in 0..<image.width {
-                var green = 0, rose = 0
+                var purple = 0, berry = 0
                 for y in 0..<image.height {
                     let offset = 4 * (y * image.width + x)
                     let red = Int(bytes[offset]), g = Int(bytes[offset + 1]), blue = Int(bytes[offset + 2])
-                    if g - red > 28 && g - blue > 12 { green += 1 }
-                    if red - g > 28 && red - blue > 12 { rose += 1 }
+                    // Purple in both appearances, excluding the neutral selection stripe.
+                    if blue - red > 28 && blue - g > 48 && red > g { purple += 1 }
+                    if red - g > 28 && red - blue > 12 { berry += 1 }
                 }
-                if green > 65 { greenColumns += 1 }
-                if rose > 65 { roseColumns += 1 }
+                if purple > 65 { purpleColumns += 1 }
+                if berry > 65 { berryColumns += 1 }
             }
-            XCTAssertGreaterThanOrEqual(greenColumns, 15)
-            XCTAssertGreaterThanOrEqual(roseColumns, 3)
+            XCTAssertGreaterThanOrEqual(purpleColumns, 15)
+            XCTAssertGreaterThanOrEqual(berryColumns, 3)
         }
     }
 

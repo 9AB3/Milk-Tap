@@ -151,6 +151,9 @@ struct HomeView: View {
                             hint: "Start feeding on the right", action: .start(.right))
                 }
             }
+            // Stop moves and changes width when Pause becomes Resume. Give each
+            // layout fresh hit targets without resetting them on a side switch.
+            .id(model.state.active?.isPaused)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
