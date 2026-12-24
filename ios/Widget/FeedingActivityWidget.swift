@@ -8,8 +8,8 @@ struct FeedingActivityWidget: Widget {
         ActivityConfiguration(for: FeedAttributes.self) { context in
             if context.attributes.lab == SharedTracker.isCloudLab {
                 FeedingCard(state: context.state)
-                    .activityBackgroundTint(FeedPalette.surface)
-                    .activitySystemActionForegroundColor(FeedPalette.ink)
+                    .activityBackgroundTint(Color.milkBackground)
+                    .activitySystemActionForegroundColor(Color.milkInk)
             } else {
                 Label("Open Milk Tap", systemImage: "drop.fill")
             }
@@ -60,7 +60,7 @@ struct FeedingActivityWidget: Widget {
             } minimal: {
                 SideMark(side: state.side, paused: state.pausedAt != nil)
             }
-            .keylineTint(FeedPalette.sage)
+            .keylineTint(Color.milkPurple)
         }
     }
 }
@@ -80,9 +80,10 @@ private struct FeedingCard: View {
             SideTotals(state: state)
             FeedActions(state: state)
         }
+        .fontDesign(.rounded)
         .lineLimit(1)
         .minimumScaleFactor(0.72)
-        .foregroundStyle(FeedPalette.ink)
+        .foregroundStyle(Color.milkInk)
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
     }
@@ -93,8 +94,8 @@ private struct SideLabel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
-            Label("Milk Tap", systemImage: "drop.fill")
-                .font(.caption.weight(.medium))
+            Label { Text("Milk Tap") } icon: { MilkDrop(size: 18) }
+                .font(.system(.caption, design: .rounded, weight: .heavy))
             Text(state.pausedAt != nil ? "Paused · \(state.side.rawValue)" : "Feeding \(state.side.rawValue)")
                 .font(.headline)
                 .privacySensitive()
@@ -116,8 +117,8 @@ private struct SideMark: View {
         }
             .font(.system(.caption, design: .rounded, weight: .heavy))
             .frame(width: 20, height: 20)
-            .background(side == .left ? FeedPalette.sage : FeedPalette.rose, in: Circle())
-            .foregroundStyle(FeedPalette.surface)
+            .background(side == .left ? Color.milkPurple : Color.milkBerry, in: Circle())
+            .foregroundStyle(Color.milkBackground)
             .accessibilityLabel(paused ? "Feed paused" : "Feeding on the \(side.rawValue)")
             .privacySensitive()
     }
@@ -142,12 +143,12 @@ private struct FeedActions: View {
     var body: some View {
         HStack(spacing: 10) {
             if state.pausedAt == nil {
-                button(.change, tint: FeedPalette.sage)
-                button(.pause, tint: FeedPalette.ink)
+                button(.change, tint: Color.milkPurple)
+                button(.pause, tint: Color.milkInk)
             } else {
-                button(.resume, tint: FeedPalette.sage)
+                button(.resume, tint: Color.milkPurple)
             }
-            button(.stop, tint: FeedPalette.rose)
+            button(.stop, tint: Color.milkBerry)
         }
     }
 
@@ -161,8 +162,8 @@ private struct FeedActions: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.72)
                 .frame(maxWidth: .infinity, minHeight: 46)
-                .foregroundStyle(FeedPalette.surface)
-                .background(tint, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .foregroundStyle(Color.milkBackground)
+                .background(tint, in: Capsule())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -47,7 +47,7 @@ struct FeedEditor: View {
                 } footer: {
                     if overlaps {
                         Label("This overlaps another feed in history.", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(Color.milkRose)
+                            .foregroundStyle(Color.milkBerry)
                     }
                 }
                 .listRowBackground(Color.milkSurface)
@@ -112,7 +112,7 @@ struct FeedEditor: View {
                 Text(problem ?? "")
             }
         }
-        .tint(.milkSage)
+        .tint(.milkPurple)
     }
 
     private var overlaps: Bool {

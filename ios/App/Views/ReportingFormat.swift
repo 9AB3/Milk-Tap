@@ -39,7 +39,7 @@ struct FeedMetric: View {
         VStack(spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(value)
-                    .font(.system(.title, design: .rounded, weight: .semibold))
+                    .font(.system(.title, design: .rounded, weight: .heavy))
                     .monospacedDigit()
                 if value != "—" {
                     Text(single ? "feed" : "feeds").font(.subheadline.weight(.medium))

@@ -79,23 +79,4 @@ struct SideTotals: View {
         .accessibilityElement(children: .combine)
     }
 }
-
-enum FeedPalette {
-    static let surface = adaptive(0xFAF7EF, 0x151A17)
-    static let ink = adaptive(0x22392F, 0xF3EEE3)
-    static let sage = adaptive(0x426851, 0xA0C8AD)
-    static let rose = adaptive(0x985463, 0xE6AFB7)
-
-    private static func adaptive(_ light: Int, _ dark: Int) -> Color {
-        Color(uiColor: UIColor { traits in
-            let value = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(
-                red: CGFloat((value >> 16) & 255) / 255,
-                green: CGFloat((value >> 8) & 255) / 255,
-                blue: CGFloat(value & 255) / 255,
-                alpha: 1
-            )
-        })
-    }
-}
 #endif

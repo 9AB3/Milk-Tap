@@ -104,7 +104,7 @@ struct FeedingTrends: View {
             HStack {
                 Label("Live counts", systemImage: "clock")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.milkSage)
+                    .foregroundStyle(Color.milkPurple)
                 Spacer()
                 if let zone = model.state.reportingTimeZone {
                     Text(zone.identifier.replacingOccurrences(of: "_", with: " "))
@@ -119,7 +119,7 @@ struct FeedingTrends: View {
             )
         }
         .padding(16)
-        .background(Color.milkTint, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(Color.milkButter, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
     private func monthlyMetrics(_ page: FeedingMonth, current: Bool) -> some View {
@@ -153,7 +153,7 @@ struct FeedingTrends: View {
         HStack(spacing: 6) {
             arrow("Previous month", id: "previous", back: true) { move(-1, index: index) }
             Text(ReportingFormat.date(page.start, calendar: index.calendar, monthOnly: true))
-                .font(.system(.title2, design: .serif, weight: .semibold))
+                .font(.system(.title2, design: .rounded, weight: .bold))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
@@ -198,7 +198,7 @@ struct FeedingTrends: View {
 
     private func emptyMonth(current: Bool) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: "chart.bar").font(.title2).foregroundStyle(Color.milkSage)
+            Image(systemName: "chart.bar").font(.title2).foregroundStyle(Color.milkPurple)
             Text(current ? "No feeds yet" : "Before tracking began").font(.headline)
                 .accessibilityIdentifier("trends.empty")
             Text(current ? "Start a feed or add one from History to see the daily pattern."
@@ -220,7 +220,7 @@ struct FeedingTrends: View {
             .disabled(previous == nil).opacity(previous == nil ? 0.35 : 1)
             VStack(spacing: 5) {
                 Text(ReportingFormat.date(day.start, calendar: calendar))
-                    .font(.system(.title3, design: .serif, weight: .semibold))
+                    .font(.system(.title3, design: .rounded, weight: .bold))
                     .accessibilityIdentifier("trends.day")
                     .accessibilityAddTraits(.isHeader)
                 Text("\(ReportingFormat.time(day.start, calendar: calendar)) – \(ReportingFormat.time(day.end, calendar: calendar)) next day")
@@ -241,7 +241,7 @@ struct FeedingTrends: View {
         Button(action: action) {
             Image(systemName: back ? "chevron.backward" : "chevron.forward")
                 .font(.callout.bold())
-                .foregroundStyle(Color.milkSage)
+                .foregroundStyle(Color.milkPurple)
                 .frame(width: 44, height: 44)
                 .background(Color.milkSurface, in: Circle())
         }

@@ -54,16 +54,12 @@ struct HomeView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "drop.fill")
-                            .foregroundStyle(Color.milkSage)
-                            .accessibilityHidden(true)
-                        Text("Milk Tap")
-                            .font(.system(.title2, design: .serif, weight: .semibold))
-                            .foregroundStyle(Color.milkInk)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    Text("Milk Tap")
+                        .font(.system(.title, design: .rounded, weight: .black))
+                        .tracking(-1)
+                        .foregroundStyle(Color.milkInk)
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink {
@@ -75,7 +71,7 @@ struct HomeView: View {
                 }
             }
         }
-        .tint(.milkSage)
+        .tint(.milkPurple)
         .sensoryFeedback(.impact(weight: .light), trigger: feedbackTrigger)
         .sheet(item: $editor, onDismiss: editorDismissed) { request in
             FeedEditor(original: request.original, feeds: model.statistics.completed) { result in
@@ -106,7 +102,7 @@ struct HomeView: View {
     private var historyHeader: some View {
         HStack {
             Text("History")
-                .font(.system(.title2, design: .serif, weight: .semibold))
+                .font(.system(.title2, design: .rounded, weight: .bold))
                 .foregroundStyle(Color.milkInk)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
@@ -114,7 +110,10 @@ struct HomeView: View {
                 editor = EditorRequest(original: nil, mutation: nil, binding: model.state.binding)
             } label: {
                 Label("Add feed", systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.subheadline.bold())
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.milkTint, in: Capsule())
                     .frame(minHeight: 44)
             }
             .accessibilityLabel("Add a missed feed")
@@ -131,31 +130,32 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 if let active = model.state.active {
                     if active.isPaused {
-                        control("Resume", symbol: "play.fill", color: .milkSage,
+                        control("Resume", symbol: "play.fill", color: .milkPurple,
                                 hint: "Continue this feed on the \(active.side.rawValue)",
                                 action: .resume(active.revision))
                     } else {
-                        control("Switch", symbol: "arrow.triangle.2.circlepath", color: .milkSage,
+                        control("Switch", symbol: "arrow.triangle.2.circlepath", color: .milkPurple,
                                 hint: "Continue this feed on the \(active.side.opposite.rawValue)",
                                 action: .switchSide(active.revision))
                         control("Pause", symbol: "pause.fill", color: .milkInk,
                                 hint: "Hold this timer without ending the feed",
                                 action: .pause(active.revision))
                     }
-                    control("Stop", symbol: "stop.fill", color: .milkRose,
+                    control("Stop", symbol: "stop.fill", color: .milkBerry,
                             hint: active.isPaused ? "Save this feed up to the pause" : "End this feed and save it in history",
                             action: .stop(active.revision))
                 } else {
-                    control("Left", symbol: "arrow.left", color: .milkSage,
+                    control("Left", symbol: "arrow.left", color: .milkPurple,
                             hint: "Start feeding on the left", action: .start(.left))
-                    control("Right", symbol: "arrow.right", color: .milkRose,
+                    control("Right", symbol: "arrow.right", color: .milkBerry,
                             hint: "Start feeding on the right", action: .start(.right))
                 }
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(Color.milkBackground.shadow(.drop(color: .black.opacity(0.04), radius: 10, y: -4)))
+        .background(Color.milkBackground)
+        .overlay(alignment: .top) { Divider() }
     }
 
     private func control(_ title: String, symbol: String, color: Color, hint: String,
@@ -180,11 +180,11 @@ struct HomeView: View {
                     .allowsTightening(true)
                     .minimumScaleFactor(0.55)
             }
-            .font(.system(.title3, design: .rounded, weight: .semibold))
+            .font(.system(.title3, design: .rounded, weight: .heavy))
             .foregroundStyle(Color.milkBackground)
             .padding(.horizontal, 8)
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 68)
-            .background(color, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .background(color, in: Capsule())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

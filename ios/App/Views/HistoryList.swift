@@ -9,9 +9,9 @@ struct HistoryList: View {
             VStack(spacing: 10) {
                 Image(systemName: "clock")
                     .font(.title)
-                    .foregroundStyle(Color.milkRose)
+                    .foregroundStyle(Color.milkBerry)
                     .padding(14)
-                    .background(Color.milkPetal, in: Circle())
+                    .background(Color.milkBlush, in: Circle())
                     .accessibilityHidden(true)
                 Text("No feeds yet")
                     .font(.headline)
@@ -115,6 +115,10 @@ private struct HistoryRow: View {
         }
         .padding(17)
         .background(Color.milkSurface, in: RoundedRectangle(cornerRadius: 20))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20).strokeBorder(Color.milkInk.opacity(0.1))
+                .allowsHitTesting(false)
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenSummary)
@@ -133,8 +137,9 @@ private struct HistoryRow: View {
             let amount = feed.duration(on: side)
             if amount > 0 {
                 HStack(spacing: 6) {
-                    Circle().fill(side == .left ? Color.milkSage : .milkRose)
-                        .frame(width: 8, height: 8)
+                    Image(systemName: "drop.fill")
+                        .font(.caption)
+                        .foregroundStyle(side == .left ? Color.milkPurple : .milkBerry)
                     Text("\(side.displayName) \(FeedFormat.duration(amount))")
                 }
             }

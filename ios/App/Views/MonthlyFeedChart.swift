@@ -108,16 +108,16 @@ struct MonthlyFeedChart: View {
             Label {
                 Text("Current day so far")
             } icon: {
-                Circle().fill(Color.milkRose).frame(width: 8, height: 8)
+                Image(systemName: "drop.fill").accessibilityHidden(true)
             }
             .font(.caption.weight(.medium))
-            .foregroundStyle(Color.milkRose)
+            .foregroundStyle(Color.milkBerry)
         }
     }
 
     @ChartContentBuilder
     private func bar(_ day: FeedingDay) -> some ChartContent {
-        let color: Color = day.isCurrent ? .milkRose : day == selected ? .milkInk : .milkSage
+        let color: Color = day.isCurrent ? .milkBerry : day == selected ? .milkInk : .milkPurple
         let label = ReportingFormat.date(day.start, calendar: calendar)
         let value = ReportingFormat.count(day.count) + (day.isCurrent ? " so far" : "")
         if day.count > 0 {
@@ -126,7 +126,7 @@ struct MonthlyFeedChart: View {
             RectangleMark(xStart: .value("From", number(day) - 0.36),
                           xEnd: .value("To", number(day) + 0.36),
                           yStart: .value("Baseline", 0.0), yEnd: .value("Feeds", Double(day.count)))
-                .cornerRadius(2)
+                .cornerRadius(4)
                 .foregroundStyle(color)
                 .accessibilityLabel(label)
                 .accessibilityValue(value)

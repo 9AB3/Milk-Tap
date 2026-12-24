@@ -107,7 +107,7 @@ struct ArchiveTransfer: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Use at least 12 characters. Keep the passphrase separately. Milk Tap can’t recover it.")
                 if !confirmation.isEmpty && confirmation != password {
-                    Text("The passphrases don’t match.").foregroundStyle(Color.milkRose)
+                    Text("The passphrases don’t match.").foregroundStyle(Color.milkBerry)
                 }
                 Text(SharedTracker.isCloudLab
                      ? "The file includes completed shared test feeds. Get your partner’s permission first."
@@ -152,7 +152,7 @@ struct ArchiveTransfer: View {
                 Text(SharedTracker.isCloudLab
                      ? "Imported feeds can sync with a connected partner. Only import fictional test data here."
                      : "These feeds can sync to iCloud. Anyone connected to this history can see, edit, export and delete them, even after you leave. Only add feeds you have permission to share.")
-                    .foregroundStyle(Color.milkRose)
+                    .foregroundStyle(Color.milkBerry)
             }
             Button(review.binding == nil ? "Import new feeds" : "Import and allow sharing") {
                 confirm(review)

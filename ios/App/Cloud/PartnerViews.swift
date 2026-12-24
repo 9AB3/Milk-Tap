@@ -72,7 +72,7 @@ private struct SyncConsent: ViewModifier {
                 .navigationTitle("iCloud sync")
                 .navigationBarTitleDisplayMode(.inline)
             }
-            .tint(.milkSage)
+            .tint(.milkPurple)
         }
     }
 }
@@ -504,6 +504,6 @@ private struct JoinReview: View {
             }
         }
         .interactiveDismissDisabled(cloud.accepting)
-        .tint(.milkSage)
+        .tint(.milkPurple)
     }
 }

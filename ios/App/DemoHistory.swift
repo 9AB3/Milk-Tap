@@ -117,7 +117,7 @@ private struct DemoWidgets: View {
             widget(.systemLarge, width: 338, height: 354, active: false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(LinearGradient(colors: [Color.milkSage.opacity(0.5), Color.milkRose.opacity(0.35)],
+        .background(LinearGradient(colors: [Color.milkPurple.opacity(0.5), Color.milkBerry.opacity(0.35)],
                                   startPoint: .topLeading, endPoint: .bottomTrailing)
             .background(Color.milkBackground).ignoresSafeArea())
     }
@@ -128,7 +128,7 @@ private struct DemoWidgets: View {
         let surface = FeedSurface(state, now: now, family: family)
         return HomeFeedContent(surface: surface, date: now, family: family)
             .frame(width: width, height: height)
-            .background(FeedPalette.surface, in: RoundedRectangle(cornerRadius: 24))
+            .background(Color.milkBackground, in: RoundedRectangle(cornerRadius: 24))
     }
 }
 #endif

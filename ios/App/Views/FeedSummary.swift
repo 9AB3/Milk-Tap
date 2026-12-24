@@ -5,6 +5,7 @@ struct FeedSummary: View {
     @ObservedObject var model: TrackerModel
     let openTrends: () -> Void
     @State private var discardRevision: UUID?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // The timeline only invalidates the text. Re-read the clock instead of
@@ -21,19 +22,19 @@ struct FeedSummary: View {
                 reminder(now: Date())
             }
         }
-        .background(LinearGradient(
-            colors: [.milkTint, .milkTint.opacity(0.65)],
-            startPoint: .topLeading, endPoint: .bottomTrailing
-        ))
+        .background(Color.milkSurface)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .shadow(color: Color.milkInk.opacity(0.045), radius: 10, y: 3)
+        .overlay {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .strokeBorder(Color.milkInk.opacity(0.12), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
     }
 
     private func frequency(_ index: FeedingStatistics, now: Date) -> some View {
         let summary = index.summary(at: now)
         let since = ReportingFormat.since(summary.dayStart, now: now, calendar: index.calendar)
         return VStack(spacing: 0) {
-            Divider()
             HStack(alignment: .top, spacing: 10) {
                 metric(summary.today, caption: since, id: "today")
                 Divider().padding(.vertical, 14)
@@ -48,7 +49,7 @@ struct FeedSummary: View {
                     Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.milkSage)
+                .foregroundStyle(Color.milkPurple)
                 .frame(minHeight: 46)
                 .contentShape(Rectangle())
             }
@@ -76,34 +77,62 @@ struct FeedSummary: View {
         VStack(alignment: .leading, spacing: 7) {
             if let active = model.state.active {
                 activeStatus(active, now: now)
-            } else if let last {
-                Text("Last feed · \(last.lastSide.displayName)")
-                    .font(.headline)
-                    .accessibilityLabel("Last side used, \(last.lastSide.displayName)")
-                Text(FeedFormat.sinceStart(last, now: now))
-                    .font(.system(.largeTitle, design: .serif, weight: .medium))
-                    .accessibilityLabel("Last feed started \(FeedFormat.sinceStart(last, now: now))")
-                    .accessibilityIdentifier("summary.sinceStart")
-                Text("Started at \(FeedFormat.time(last.start)) · \(FeedFormat.duration(last.duration)) feed")
-                    .font(.subheadline)
             } else {
-                Text("Ready to feed")
-                    .font(.system(.largeTitle, design: .serif, weight: .medium))
-                Text("Tap Left or Right to start the timer.")
-                    .font(.body)
+                HStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        idleStatus(last: last, now: now)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // Keep the full width for larger text and never overlay the timer.
+                    if typeSize <= .large {
+                        MilkDrop(size: 76)
+                    }
+                }
+                if let last {
+                    Text("Started at \(FeedFormat.time(last.start)) · \(FeedFormat.duration(last.duration)) feed")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.milkSecondary)
+                } else {
+                    Text("Tap Left or Right to start the timer.")
+                        .font(.body)
+                }
             }
         }
         .foregroundStyle(Color.milkInk)
-        .padding(22)
+        .padding(20)
         .frame(maxWidth: .infinity, minHeight: 144, alignment: .leading)
-        .background(alignment: .bottomTrailing) {
-            Sprig().frame(width: 105, height: 144).accessibilityHidden(true)
+        .background(model.state.active?.isPaused == true ? Color.milkBlush : .milkButter)
+    }
+
+    @ViewBuilder
+    private func idleStatus(last: Feed?, now: Date) -> some View {
+        if let last {
+            Text("Last feed · \(last.lastSide.displayName)")
+                .font(.subheadline.bold())
+                .foregroundStyle(last.lastSide == .left ? Color.milkPurple : .milkBerry)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color.milkSurface, in: Capsule())
+                .accessibilityLabel("Last side used, \(last.lastSide.displayName)")
+            Text(FeedFormat.sinceStart(last, now: now))
+                .font(.system(.largeTitle, design: .rounded, weight: .heavy))
+                .monospacedDigit()
+                .accessibilityLabel("Last feed started \(FeedFormat.sinceStart(last, now: now))")
+                .accessibilityIdentifier("summary.sinceStart")
+        } else {
+            Text("Ready to feed")
+                .font(.system(.title, design: .rounded, weight: .heavy))
         }
     }
 
     @ViewBuilder
     private func activeStatus(_ active: ActiveFeed, now: Date) -> some View {
         HStack {
+            if !active.isPaused {
+                Circle().fill(Color.milkCoral)
+                    .frame(width: 10, height: 10)
+                    .accessibilityHidden(true)
+            }
             Text(active.isPaused ? "Paused on the \(active.side.rawValue)" : "Feeding on the \(active.side.rawValue)")
                 .font(.headline)
             Spacer()
@@ -127,7 +156,7 @@ struct FeedSummary: View {
             }
         }
         totalTimer(active)
-            .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+            .font(.system(.largeTitle, design: .rounded, weight: .heavy))
             .monospacedDigit()
             .accessibilityLabel("Total feeding time")
             .accessibilityValue(totalTimer(active))
@@ -137,7 +166,7 @@ struct FeedSummary: View {
         if let pausedAt = active.pausedAt {
             Label("Paused at \(FeedFormat.time(pausedAt)) · Break excluded", systemImage: "pause.fill")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Color.milkSage)
+                .foregroundStyle(Color.milkPurple)
         }
         if !active.segments.isEmpty {
             ViewThatFits(in: .horizontal) {
@@ -202,7 +231,7 @@ struct FeedSummary: View {
                 }
                 if let warning = reminderWarning {
                     Label(warning, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(Color.milkRose)
+                        .foregroundStyle(Color.milkBerry)
                         .multilineTextAlignment(.leading)
                 }
             }
@@ -210,14 +239,14 @@ struct FeedSummary: View {
             .foregroundStyle(Color.milkInk)
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
-            .background(Color.milkSurface)
+            .background(Color.milkTint)
         }
         .accessibilityHint("Opens settings")
         .accessibilityIdentifier("home.reminder")
     }
 
     private var reminderLabel: some View {
-        Label("Next reminder", systemImage: "bell")
+        Label("Next reminder", systemImage: "bell.fill")
     }
 
     private var reminderWarning: String? {
@@ -243,41 +272,5 @@ struct FeedSummary: View {
         guard model.statistics.lastCompleted(at: now) != nil else { return "After first feed" }
         guard let next = model.state.nextReminder(now: now) else { return "None scheduled" }
         return FeedFormat.reminder(next, now: now, shortToday: true)
-    }
-}
-
-// A quiet, decorative leaf motif. Its mask keeps text legible when it wraps.
-private struct Sprig: View {
-    var body: some View {
-        Canvas { context, _ in
-            var stem = Path()
-            stem.move(to: CGPoint(x: 96, y: 148))
-            stem.addQuadCurve(to: CGPoint(x: 58, y: 42), control: CGPoint(x: 50, y: 98))
-            context.stroke(stem, with: .color(.milkSage.opacity(0.25)), lineWidth: 1.5)
-            context.fill(leaf(from: CGPoint(x: 58, y: 56), to: CGPoint(x: 92, y: 2)),
-                         with: .color(.milkRose.opacity(0.26)))
-            context.fill(leaf(from: CGPoint(x: 59, y: 86), to: CGPoint(x: 10, y: 28)),
-                         with: .color(.milkSage.opacity(0.28)))
-            context.fill(leaf(from: CGPoint(x: 66, y: 105), to: CGPoint(x: 113, y: 44)),
-                         with: .color(.milkSage.opacity(0.21)))
-            context.fill(leaf(from: CGPoint(x: 81, y: 132), to: CGPoint(x: 4, y: 91)),
-                         with: .color(.milkSage.opacity(0.25)))
-        }
-        .mask(LinearGradient(colors: [.clear, .white], startPoint: .leading, endPoint: .trailing))
-    }
-
-    private func leaf(from base: CGPoint, to tip: CGPoint) -> Path {
-        let dx = tip.x - base.x
-        let dy = tip.y - base.y
-        var path = Path()
-        path.move(to: base)
-        for sign: CGFloat in [1, -1] {
-            path.addQuadCurve(to: sign > 0 ? tip : base, control: CGPoint(
-                x: base.x + dx * 0.5 - sign * dy * 0.36,
-                y: base.y + dy * 0.5 + sign * dx * 0.36
-            ))
-        }
-        path.closeSubpath()
-        return path
     }
 }

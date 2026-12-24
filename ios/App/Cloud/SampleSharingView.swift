@@ -62,12 +62,12 @@ struct SampleSharingView: View {
                 } else if let last = state.feeds.first {
                     Text("Last sample · \(last.lastSide.displayName)").font(.headline)
                     Text(FeedFormat.sinceStart(last, now: state.sampleNow))
-                        .font(.system(.title, design: .serif, weight: .medium))
+                        .font(.system(.title, design: .rounded, weight: .heavy))
                         .accessibilityIdentifier("sample.elapsed")
                     Text("Sample clock \(SampleClock.format(state.sampleNow)) · Started \(SampleClock.format(last.start))")
                         .font(.subheadline)
                 } else {
-                    Text("Try a handover").font(.system(.title, design: .serif, weight: .medium))
+                    Text("Try a handover").font(.system(.title, design: .rounded, weight: .heavy))
                 }
                 Text("Each example starts at 02:00. Switch adds 10 minutes and Stop adds 15. The timer ticks between steps. These are simulated times.")
                     .font(.footnote).foregroundStyle(Color.milkSecondary)
@@ -190,11 +190,11 @@ struct SampleSharingView: View {
     private var commands: some View {
         HStack(spacing: 12) {
             if let timer = state.active {
-                action("Switch", id: "switch", command: .switchSide(timer.revision), tint: .milkSage)
-                action("Stop", id: "stop", command: .stop(timer.revision), tint: .milkRose)
+                action("Switch", id: "switch", command: .switchSide(timer.revision), tint: .milkPurple)
+                action("Stop", id: "stop", command: .stop(timer.revision), tint: .milkBerry)
             } else {
-                action("Left", id: "left", command: .start(.left), tint: .milkSage)
-                action("Right", id: "right", command: .start(.right), tint: .milkRose)
+                action("Left", id: "left", command: .start(.left), tint: .milkPurple)
+                action("Right", id: "right", command: .start(.right), tint: .milkBerry)
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 12)

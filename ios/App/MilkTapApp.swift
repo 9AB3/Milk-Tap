@@ -25,7 +25,9 @@ struct MilkTapApp: App {
 
     var body: some Scene {
         WindowGroup {
-            LaunchView().tint(.milkSage)
+            LaunchView()
+                .fontDesign(.rounded)
+                .tint(.milkPurple)
         }
     }
 }
@@ -91,7 +93,15 @@ private struct LaunchView: View {
                     Button("Try again", action: open).buttonStyle(.borderedProminent)
                 }
             } else {
-                ProgressView("Opening Milk Tap").onAppear(perform: open)
+                ZStack {
+                    Color.milkBackground.ignoresSafeArea()
+                    VStack(spacing: 14) {
+                        MilkDrop(size: 84)
+                        ProgressView("Opening Milk Tap")
+                            .foregroundStyle(Color.milkInk)
+                    }
+                }
+                .onAppear(perform: open)
             }
         }
         .onOpenURL { url in

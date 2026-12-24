@@ -239,7 +239,7 @@ struct PrivacyNotice: View {
     private func section(_ title: String, _ body: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(.title3, design: .serif, weight: .semibold))
+                .font(.system(.title3, design: .rounded, weight: .bold))
                 .foregroundStyle(Color.milkInk)
                 .accessibilityAddTraits(.isHeader)
             Text(body).foregroundStyle(Color.milkSecondary)

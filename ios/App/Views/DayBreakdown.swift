@@ -79,7 +79,7 @@ struct DayBreakdown: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(side(session)).foregroundStyle(Color.milkSecondary)
                     if session.active != nil {
-                        Text(session.active?.isPaused == true ? "Paused" : "Active").font(.caption.bold()).foregroundStyle(Color.milkRose)
+                        Text(session.active?.isPaused == true ? "Paused" : "Active").font(.caption.bold()).foregroundStyle(Color.milkBerry)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

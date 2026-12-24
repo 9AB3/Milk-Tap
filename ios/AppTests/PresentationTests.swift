@@ -76,6 +76,11 @@ final class PresentationTests: XCTestCase {
     }
 
     @MainActor
+    func testMilkDropArtworkIsBundled() {
+        XCTAssertNotNil(UIImage(named: "MilkMascot"))
+    }
+
+    @MainActor
     func testNightAndDayTextContrast() async throws {
         for appearance in [UIUserInterfaceStyle.light, .dark] {
             let traits = UITraitCollection(userInterfaceStyle: appearance)
@@ -89,8 +94,8 @@ final class PresentationTests: XCTestCase {
                 }
                 return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
             }
-            for foreground in [Color.milkInk, .milkSecondary, .milkSage, .milkRose] {
-                for background in [Color.milkBackground, .milkSurface, .milkTint] {
+            for foreground in [Color.milkInk, .milkSecondary, .milkPurple, .milkBerry] {
+                for background in [Color.milkBackground, .milkSurface, .milkTint, .milkButter, .milkBlush] {
                     let a = luminance(foreground)
                     let b = luminance(background)
                     XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5)

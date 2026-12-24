@@ -35,7 +35,7 @@ struct FeedingPreferences: View {
                 LabeledContent {
                     Text(value)
                         .font(.body.weight(.medium))
-                        .foregroundStyle(Color.milkSage)
+                        .foregroundStyle(Color.milkPurple)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(Color.milkTint, in: RoundedRectangle(cornerRadius: 10))
@@ -115,6 +115,6 @@ private struct FeedingDayPicker: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .tint(.milkSage)
+        .tint(.milkPurple)
     }
 }

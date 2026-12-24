@@ -13,6 +13,6 @@ struct HomeFeedWidget: View {
         HomeFeedContent(surface: surface, date: date, family: family)
             .widgetURL(family == .systemSmall && surface?.counts != nil && !redaction.contains(.privacy)
                        ? FeedWidgetCounts.trendsURL : nil)
-            .containerBackground(for: .widget) { FeedPalette.surface }
+            .containerBackground(for: .widget) { Color.milkBackground }
     }
 }

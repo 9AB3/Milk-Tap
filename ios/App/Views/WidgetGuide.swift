@@ -36,7 +36,7 @@ struct WidgetGuide: View {
                 Text("Touch and hold the Home Screen, choose Edit or + and add Milk Tap. Small shows feeds in the last 24 hours. Medium adds the current feeding day. Large also charts seven days. Tap the counts to open Feeding Trends. Turning off Show last feed hides the counts and chart.")
                 guideHeading("Live Activity")
                 VStack(spacing: 10) {
-                    Label("Milk Tap · Right", systemImage: "drop.fill").font(.headline)
+                    Label { Text("Milk Tap · Right") } icon: { MilkDrop(size: 24) }.font(.headline)
                     Text("08:32").font(.largeTitle.weight(.semibold)).monospacedDigit()
                     Text("Left 05:00    Right 03:32").font(.subheadline)
                     exampleActions(["Switch", "Pause", "Stop"])
@@ -75,7 +75,7 @@ struct WidgetGuide: View {
 
     private func guideHeading(_ title: String) -> some View {
         Text(title)
-            .font(.system(.title3, design: .serif, weight: .semibold))
+            .font(.system(.title3, design: .rounded, weight: .bold))
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -139,7 +139,7 @@ private struct SetupPhone: View {
                 Text("9:41").font(.system(size: 18, weight: .medium, design: .rounded))
                 if step == .area {
                     RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(Color.milkSage, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                        .strokeBorder(Color.milkPurple, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
                         .frame(height: 17)
                 }
                 if step == .finish { pill("Left    Right") }
@@ -164,13 +164,13 @@ private struct SetupPhone: View {
             if step == .hold || step == .area {
                 Image(systemName: "hand.tap.fill")
                     .font(.system(size: 24))
-                    .foregroundStyle(Color.milkRose)
+                    .foregroundStyle(Color.milkBerry)
                     .offset(x: 10, y: step == .hold ? 20 : 11)
             }
         }
         .foregroundStyle(Color.milkInk)
         .frame(width: 70, height: 108)
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.milkSage, lineWidth: 2))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.milkPurple, lineWidth: 2))
     }
 
     private func pill(_ title: String) -> some View {
@@ -179,7 +179,7 @@ private struct SetupPhone: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 3)
             .foregroundStyle(Color.milkBackground)
-            .background(Color.milkSage, in: Capsule())
+            .background(Color.milkPurple, in: Capsule())
     }
 }
 
@@ -213,7 +213,7 @@ struct ControlGuide: View {
         VStack(spacing: 8) {
             Image(systemName: symbol)
                 .font(.title)
-                .foregroundStyle(symbol == "stop.fill" ? Color.milkRose : Color.milkSage)
+                .foregroundStyle(symbol == "stop.fill" ? Color.milkBerry : Color.milkPurple)
                 .accessibilityHidden(true)
             Text(title).font(.subheadline.weight(.semibold))
         }

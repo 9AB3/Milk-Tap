@@ -34,11 +34,11 @@ struct HomeFeedContent: View {
                         }
                     }
                     HStack(spacing: small ? 6 : 10) {
-                        action(surface.leftButton, surface: surface, tint: FeedPalette.sage)
+                        action(surface.leftButton, surface: surface, tint: Color.milkPurple)
                         if surface.running && !surface.paused && !small {
-                            action(.pause, surface: surface, tint: FeedPalette.ink)
+                            action(.pause, surface: surface, tint: Color.milkInk)
                         }
-                        action(surface.rightButton, surface: surface, tint: FeedPalette.rose)
+                        action(surface.rightButton, surface: surface, tint: Color.milkBerry)
                     }
                     .layoutPriority(1)
                 }
@@ -48,17 +48,26 @@ struct HomeFeedContent: View {
                     .accessibilityHint("Check sharing and widget privacy in Settings.")
             }
         }
+        .fontDesign(.rounded)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
-        .foregroundStyle(FeedPalette.ink)
+        .foregroundStyle(Color.milkInk)
         .padding(.horizontal, small ? 11 : large ? 18 : 15)
         .padding(.vertical, small ? 9 : large ? 15 : 11)
     }
 
     private func brand(_ surface: FeedSurface) -> some View {
         HStack {
-            Label("Milk Tap", systemImage: "drop.fill")
-                .widgetAccentable()
+            Label {
+                Text("Milk Tap").fontWeight(.heavy)
+            } icon: {
+                if mode == .fullColor {
+                    MilkDrop(size: 24)
+                } else {
+                    Image(systemName: "drop.fill")
+                }
+            }
+            .widgetAccentable()
             Spacer()
             if let due = surface.reminder {
                 Label {
@@ -72,7 +81,7 @@ struct HomeFeedContent: View {
             }
         }
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(FeedPalette.sage)
+        .foregroundStyle(Color.milkPurple)
     }
 
     private func compact(_ surface: FeedSurface) -> some View {
@@ -85,7 +94,7 @@ struct HomeFeedContent: View {
                 Text("\(quantity(counts.rolling)) · 24h")
                     .font(.subheadline.bold())
                     .monospacedDigit()
-                    .foregroundStyle(FeedPalette.sage)
+                    .foregroundStyle(Color.milkPurple)
                     .accessibilityLabel("\(quantity(counts.rolling)) in the last 24 hours")
                     .accessibilityHint("Open Feeding Trends")
                     .layoutPriority(1)
@@ -120,10 +129,10 @@ struct HomeFeedContent: View {
             Text(quantity(count))
                 .font(.system(large ? .title3 : .headline, design: .rounded, weight: .bold))
                 .monospacedDigit()
-                .foregroundStyle(FeedPalette.ink)
+                .foregroundStyle(Color.milkInk)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(FeedPalette.sage)
+                .foregroundStyle(Color.milkPurple)
         }
         .accessibilityElement(children: .combine)
     }
@@ -141,7 +150,7 @@ struct HomeFeedContent: View {
                     }
                     Text(surface.paused ? "Paused · \(name(side))" : (surface.running ? "Feeding \(side.rawValue)" : "Last feed · \(name(side))"))
                 }
-                .foregroundStyle(FeedPalette.sage)
+                .foregroundStyle(Color.milkPurple)
                 .font(small ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
                 Group {
                     if let current = surface.current {
@@ -182,7 +191,7 @@ struct HomeFeedContent: View {
                 if !large {
                     Label("Milk Tap", systemImage: "drop.fill")
                         .font(.caption.bold())
-                        .foregroundStyle(FeedPalette.sage)
+                        .foregroundStyle(Color.milkPurple)
                 }
                 Text("Ready to feed")
                     .font(.system(small ? .headline : .title2, design: .rounded, weight: .semibold))
@@ -201,7 +210,7 @@ struct HomeFeedContent: View {
                 Text("Right \(length(last.right))")
             }
             .font(.subheadline)
-            .foregroundStyle(FeedPalette.sage)
+            .foregroundStyle(Color.milkPurple)
             .accessibilityLabel("Last feed, left \(spoken(last.left)), right \(spoken(last.right))")
             .privacySensitive()
         }
@@ -246,9 +255,9 @@ struct HomeFeedContent: View {
         }
         .font(small ? .subheadline.bold() : .headline)
         .frame(maxWidth: .infinity, minHeight: large ? 52 : 44)
-        .foregroundStyle(mode == .fullColor ? FeedPalette.surface : Color.primary)
+        .foregroundStyle(mode == .fullColor ? Color.milkBackground : Color.primary)
         .background(mode == .fullColor ? tint : Color.primary.opacity(0.18),
-                    in: RoundedRectangle(cornerRadius: small ? 13 : 16, style: .continuous))
+                    in: Capsule())
         .contentShape(Rectangle())
         #if MILKTAP_APP
         return label
@@ -272,7 +281,7 @@ private struct FeedingWeekGraph: View {
                 Text("Last 7 feeding days")
                 Spacer()
                 Label("In progress", systemImage: "circle.dotted")
-                    .foregroundStyle(FeedPalette.rose)
+                    .foregroundStyle(Color.milkBerry)
             }
             .font(.caption.weight(.semibold))
             GeometryReader { frame in
@@ -298,7 +307,7 @@ private struct FeedingWeekGraph: View {
     }
 
     private func column(_ day: FeedingDay, showCount: Bool) -> some View {
-        let tint = day.isCurrent ? FeedPalette.rose : FeedPalette.sage
+        let tint = day.isCurrent ? Color.milkBerry : Color.milkPurple
         let visible = day.isTracked || day.isCurrent
         return VStack(spacing: 3) {
             if showCount {

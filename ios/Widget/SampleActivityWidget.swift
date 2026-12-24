@@ -6,11 +6,11 @@ struct SampleActivityWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SampleAttributes.self) { context in
             SampleCard(current: context.state)
-                .foregroundStyle(FeedPalette.ink)
+                .foregroundStyle(Color.milkInk)
                 .padding(.vertical, 12)
                 .padding(.horizontal, 16)
-                .activityBackgroundTint(FeedPalette.surface)
-                .activitySystemActionForegroundColor(FeedPalette.ink)
+                .activityBackgroundTint(Color.milkBackground)
+                .activitySystemActionForegroundColor(Color.milkInk)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.bottom) {
