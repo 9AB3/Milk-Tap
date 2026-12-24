@@ -15,23 +15,29 @@ struct HomeView: View {
     var body: some View {
         let feeds = model.statistics.completed
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        FeedSummary(model: model) { route = .trends }
-                            .id("summary")
-                        SyncNotice(model: model)
-                        historyHeader
-                        HistoryList(feeds: feeds, edit: edit)
+            // Keep the controls outside the scroll view's accessibility tree.
+            // They stay in the same fixed row when the summary scrolls or a
+            // pause changes the number of actions.
+            VStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            FeedSummary(model: model) { route = .trends }
+                                .id("summary")
+                            SyncNotice(model: model)
+                            historyHeader
+                            HistoryList(feeds: feeds, edit: edit)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 16)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 16)
-                }
-                .onChange(of: model.state.active?.revision) {
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-                        proxy.scrollTo("summary", anchor: .top)
+                    .onChange(of: model.state.active?.revision) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                            proxy.scrollTo("summary", anchor: .top)
+                        }
                     }
                 }
+                bottomBar.fixedSize(horizontal: false, vertical: true)
             }
             .navigationDestination(item: $route) { destination in
                 switch destination {
@@ -44,7 +50,6 @@ struct HomeView: View {
                         }
                 }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
             .background(Color.milkBackground)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
