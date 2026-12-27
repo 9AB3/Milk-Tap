@@ -1,0 +1,12 @@
+// Copy this file to Local.xcconfig. Use the same team for all targets.
+DEVELOPMENT_TEAM = YOURTEAMID
+MILK_TAP_BUNDLE_ID = com.spectatore.MilkTap
+MILK_TAP_APP_GROUP = group.$(MILK_TAP_BUNDLE_ID)
+
+// The empty expansion escapes the second slash in xcconfig.
+// MILK_TAP_PRIVACY_URL = https:/$()/example.com/privacy
+
+// Optional local development lab only. These three settings never select TestFlight.
+// MILK_TAP_DEBUG_ENTITLEMENTS = Config/App/CloudLab.entitlements
+// MILK_TAP_DEBUG_PLIST = Config/App/CloudLab-Info.plist
+// MILK_TAP_DEBUG_FLAGS = MILKTAP_CLOUD_LAB

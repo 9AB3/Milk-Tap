@@ -1,0 +1,84 @@
+# Start manually on a reviewed branch. See docs/Release.md for both App Store profiles.
+workflows:
+  ios-testflight:
+    name: Milk Tap | TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        # Codemagic also fetches matching extension profiles under this identifier.
+        bundle_identifier: com.spectatore.MilkTap
+    scripts:
+      - name: Check build source and number
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          # Codemagic reports manual dashboard and API starts as "api".
+          [[ "${CM_TRIGGER_SOURCE:-}" == api && "${CM_PULL_REQUEST:-false}" == false &&
+             -z "${CM_PULL_REQUEST_NUMBER:-}" && -z "${CM_PULL_REQUEST_DEST:-}" &&
+             -z "${CM_TAG:-}" ]] || {
+            echo "Start the workflow manually on a trusted branch." >&2
+            exit 1
+          }
+          case "${CM_BRANCH:-}" in
+            main|feature/milk-tap-ios) ;;
+            *) echo "Select the reviewed Milk Tap branch." >&2; exit 1 ;;
+          esac
+          [[ "${PROJECT_BUILD_NUMBER:-}" =~ ^[1-9][0-9]*$ ]] || {
+            echo "A positive Codemagic project build number is required." >&2
+            exit 1
+          }
+          git rev-parse HEAD
+      - name: Apply App Store profiles and check Release configuration
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          xcode-project use-profiles --project ios/MilkTap.xcodeproj \
+            --archive-method app-store \
+            --export-options-plist "$CM_BUILD_DIR/export_options.plist" \
+            --custom-export-options='{"iCloudContainerEnvironment":"Production","manageAppVersionAndBuildNumber":false}'
+          xcodebuild -project ios/MilkTap.xcodeproj -target MilkTap -target MilkTapWidget \
+            -configuration Release -sdk iphoneos CURRENT_PROJECT_VERSION="$PROJECT_BUILD_NUMBER" \
+            -showBuildSettings -json | python3 ios/scripts/verify_archive.py --preflight \
+            --export-options export_options.plist --build "$PROJECT_BUILD_NUMBER"
+      - name: Archive and verify the signed production app and widget
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          archive="$CM_BUILD_DIR/build/MilkTap.xcarchive"
+          xcodebuild -quiet -project ios/MilkTap.xcodeproj -scheme MilkTap \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$archive" CURRENT_PROJECT_VERSION="$PROJECT_BUILD_NUMBER" archive
+          python3 ios/scripts/verify_archive.py "$archive" --mode production \
+            --export-options export_options.plist --build "$PROJECT_BUILD_NUMBER"
+      - name: Verify one exported IPA before App Store Connect upload
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          xcodebuild -exportArchive -archivePath build/MilkTap.xcarchive \
+            -exportOptionsPlist export_options.plist -exportPath build/export
+          shopt -s nullglob
+          packages=(build/export/*.ipa)
+          [[ ${#packages[@]} -eq 1 && -s "${packages[0]}" ]] || {
+            echo "Expected one signed IPA." >&2
+            exit 1
+          }
+          python3 ios/scripts/verify_archive.py "${packages[0]}" --mode production \
+            --export-options export_options.plist --build "$PROJECT_BUILD_NUMBER"
+          mkdir -p build/testflight
+          mv "${packages[0]}" build/testflight/MilkTap.ipa
+    artifacts:
+      - build/testflight/MilkTap.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        # Upload only. Allocate testers and request either review manually.
+        submit_to_testflight: false
+        submit_to_app_store: false

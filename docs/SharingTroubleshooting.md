@@ -1,0 +1,47 @@
+# Investigating a private invitation failure
+
+**Use the current Production app first.** A successful feed sync can coexist with a failed share save. Keep both installations, the original Apple Accounts and existing records. No new bundle ID, workflow or server is needed to collect this evidence.
+
+## What code 12 tells us
+
+[CKError.invalidArguments](https://developer.apple.com/documentation/cloudkit/ckerror/code/invalidarguments) means CloudKit rejected information in the request. It does not identify the invalid argument. In the earlier build the app entered **Create invitation** before the final account recheck. It also reduced many server errors to **Save failed**. The new build separates those operations and inspects per-item and nested errors.
+
+A missing definition for the system share is possible even if feed writes succeed. Absence from the Console record type list alone does not establish this. Apple also [documents a zone containing individually shared hierarchies](https://developer.apple.com/documentation/cloudkit/ckrecordzone/share) as a cause of this code. An already shared zone normally produces a version conflict. A record fetch, zone fetch or zone changes event does not demonstrate that a share was submitted. A generic record save can be a feed, head or preference update.
+
+## First check from Windows and the two iPhones
+
+1. In [CloudKit Console](https://icloud.developer.apple.com/) open the existing team, **CloudKit Database → iCloud.com.spectatore.MilkTap**. Compare **Schema → Record Types** in Development and Production against the [three app types](CloudKit.md#manual-schema-deployment). Review the pending Development-to-Production differences without deploying. Leave system types alone. Feeding-day schema issues are separate from a share rejection.
+2. Use the [manual TestFlight workflow](Release.md#run-a-reviewed-build) on the reviewed feature branch after checking the [privacy guidance](Privacy.md). Confirm the signed archive and exported IPA checks pass. Install the same build in place on both phones. Use authorised test accounts and fictional histories for testing. Enabling sync uploads the existing log. Inviting grants access to that entire history.
+3. On the owner phone, enable sync if necessary. Open **Settings → Share feeding history**. If an invitation exists, use **Check invitation** and reuse its link. Otherwise choose **Invite Partner**, enter the other account's contact, confirm once and note the UTC time. The owner chooses how to send the link. Closing the sheet leaves it available.
+4. If it fails, open **Technical details → Copy technical details**. Save the short report, build number and iOS version. The report contains fixed labels and numeric codes. The clipboard entry is local and expires after five minutes. Use **Check invitation** before trying another save. If it recovers the link, reuse it. After an unexplained code 12 with no invitation, this action checks up to four pages of 200 records, requesting system fields only. A live hierarchy share is additional evidence. No match is inconclusive. The check never creates a share or advances the feed sync token.
+5. In the Production **Logs** view inspect the matching time window. Expand the save event if one exists. Compare the operation, database, record type if present, result and numeric error. Check for a partial failure. Use the time only as a correlation aid. Log coverage and fields vary. A missing event or collapsed row cannot establish success, failure or cause. Never share raw log text, screenshots of records, identifiers, links, contacts, credentials or actual feed information.
+6. On success, send via Messages or Mail. On the invited phone open the link, review it, choose **Keep separate** or explicitly merge, then **Accept invitation**. The first history pull runs during review. If it fails after connecting, **Sync now** retries the pull without reacceptance. Use **Sync now** on both phones. Run [the two-phone checks](Verification.md#two-phone-testflight-acceptance), including offline changes, relaunches, day boundary, counts, charts and widgets. iOS schedules background pushes and widget reloads.
+
+| Evidence | Next step |
+| --- | --- |
+| Account, lookup or connection failure | Check both phones' iCloud access, distinct Apple Accounts, contact and connection. Retry the indicated step. |
+| Zone, owner, participant or permission failure | Confirm the correct account and build. Verify existing sharing before changing access. Keep the history intact. |
+| Existing share or pending invitation | Check and reuse the current invitation. Never create an additional share to work around a failure. |
+| Existing shared hierarchy | Stop. A zone share and a record hierarchy share cannot coexist in that zone. Ask Apple Developer Support to help inspect the conflict before changing anything. |
+| Missing entitlement or invalid container | Compare the actual archive and exported IPA checks with [Release](Release.md). Check the installed build number. Do not rotate certificates on the basis of code 12. |
+| Missing app schema | Compare the named app type or field in both environments. Review only the intended additive change with the container owner. |
+| Missing `cloudkit.share` explicitly reported by the service | Review the pending schema differences and the conditional procedure below with the container owner or Apple. |
+| Unknown CloudKit rejection | Preserve the report after **Check invitation**. Ask Apple Developer Support to correlate the failure by UTC time, build and service codes. Do not infer a schema change from this label. |
+
+## Only if Apple confirms a Development share is needed
+
+[Apple's schema deployment guide](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema) describes promoting Development definitions. Production does not infer arbitrary new schema from an app save. This general rule does not establish that this container needs a Development share. Consult [Apple Developer Forums thread 841618](https://developer.apple.com/forums/thread/841618) with Apple Support when checking that specific question.
+
+- If an expected Apple-generated sharing difference is already available for review, a new development operation may be unnecessary. Confirm the scope with Apple before any separately authorised promotion. Stop on unrelated changes.
+- If a successful Development save is specifically required and there is no such difference, the existing Debug lab can exercise Apple's real [zone share initializer](https://developer.apple.com/documentation/cloudkit/ckshare/init(recordzoneid:)). This is the same Milk Tap target. Use an isolated iCloud-capable Simulator on a Mac with Xcode, or a separate registered development device with the existing team and development signing. Do not overwrite either live TestFlight installation.
+- In a clean checkout, copy `ios/Config/Local.xcconfig.example` to the ignored `ios/Config/Local.xcconfig`. Set the existing team locally. Uncomment only the three lab overrides for `Config/App/CloudLab.entitlements`, `Config/App/CloudLab-Info.plist` and `MILKTAP_CLOUD_LAB`. Open `ios/MilkTap.xcodeproj`. Run the **MilkTap** scheme in **Debug**. Verify Development, the existing container, the **Cloud lab · Fictional feeds only** banner, and an isolated test account with no existing lab share or personal data. The lab uses `fictional-lab.json` and `MilkTapFamilyV1`. Stop if any check fails.
+- Enable sync, record a fictional feed and invite a consenting second test account. A validated link confirms that the private share exists. Dismiss the sheet without sending. Inspect the Development schema differences again. Do not create or import a fabricated system type. If no expected difference appears, return to Apple Support. Never reset a database or delete records.
+- Any promotion is a separate reviewed operation by the authorised container owner, from Development to Production. It does not copy the lab history, invitations or users. Recheck Production with the unmodified TestFlight configuration.
+
+Windows can operate Console and Codemagic. TestFlight uses Production. The unsigned lab build checks compilation only. Neither a schema editor nor a headless build performs an authenticated Development CKShare save. No supported Windows-only command for that exact operation has been verified. This project adds no additional app, workflow, profile or account credential.
+
+## Why use the system share sheet
+
+Apple supports [managing participants and distributing a CKShare URL](https://developer.apple.com/documentation/cloudkit/ckshare). The owner fetches the private custom zone, checks the reserved zone-wide share, verifies the zone-wide capability and resolves one private read/write participant. The app accepts only a validated server response or a bounded recovery read. The receiving account must accept the invitation before reading or writing the owner's zone through its shared database.
+
+[UICloudSharingController](https://developer.apple.com/documentation/uikit/uicloudsharingcontroller) can constrain permission options but has no documented control to restrict its participant picker to exactly one prevalidated account. It cannot cure a rejected server write. Milk Tap limits membership before opening the native iOS activity sheet. **Waiting for partner** means an activity completed on this phone. It makes no delivery claim. **Connected** requires a confirmed membership. **Synchronisation failed** describes a separate exchange.
