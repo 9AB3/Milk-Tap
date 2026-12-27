@@ -47,6 +47,7 @@ final class CloudCoordinator: ObservableObject {
     private let receipt = AcceptanceReceipt<CKShare.Metadata>()
     @Published var invitationContact = ""
     var partner: PartnerInfo? { invitation.partner }
+    @Published private(set) var ownerShareChecked = false
     @Published private(set) var missingZone = false
     struct ExistingShare: Identifiable {
         let id = UUID()
@@ -119,15 +120,15 @@ final class CloudCoordinator: ObservableObject {
                         let failure = InvitationFailure(error, stage: stage, configuration: self.configuration,
                                                         scope: leaving ? .sharedDatabase : nil)
                         self.invitation.fail(failure, at: stage)
-                        self.handleIdentityError(error)
+                        await self.handleIdentityError(error)
                     }
                 case .acceptance:
                     if !Task.isCancelled {
                         self.acceptanceFailure = InvitationFailure(error, stage: .accept)
-                        self.handleIdentityError(error)
+                        await self.handleIdentityError(error)
                     }
                 case .normal:
-                    if !Task.isCancelled { self.handle(error) }
+                    if !Task.isCancelled { await self.handle(error) }
                 }
             }
             if case .invitation(let id) = operation, self.invitationID == id {
@@ -141,11 +142,11 @@ final class CloudCoordinator: ObservableObject {
         }
     }
 
-    private func handleIdentityError(_ error: Error) {
+    private func handleIdentityError(_ error: Error) async {
         switch error {
         case CloudFailure.wrongAccount, CloudFailure.signedOut, CloudFailure.removed,
              CloudFailure.privateZoneMissing:
-            handle(error)
+            await handle(error)
         default: break
         }
     }
@@ -201,21 +202,30 @@ final class CloudCoordinator: ObservableObject {
         while let flight { await flight.value }
     }
 
-    private func accountChanged() {
+    // CKAccountChanged also fires when the same account becomes available
+    // again. Cancel work tied to the old status, then verify the existing
+    // binding through the normal account -> membership -> consent checks.
+    func accountChanged(recheck: Work? = nil) {
         lastAccountEvent = UUID()
         existingShare = nil
-        let hadInvitation = invitation.stage != nil || invitation.failure != nil || partner != nil
-        interrupt(.accountChanged)
+        retry?.cancel()
+        confirmedSync = nil
+        syncFailure = nil
+        ownerShareChecked = false
+        let interruptedStage = invitation.stage
+        let interruptedJoin = accepting
+        interrupt(.interrupted)
         receipt.clear()
         invitation = InvitationState()
-        if hadInvitation { invitation.fail(InvitationProblem.accountChanged, at: .account) }
+        if let interruptedStage { invitation.fail(InvitationProblem.interrupted, at: interruptedStage) }
+        if !interruptedJoin { acceptanceFailure = nil }
         invitationContact = ""
         registered.removeAll()
         InvitationInbox.shared.pending = nil
-        // Remove participant content from normal access while the new identity
-        // is unknown. Resuming requires another explicit connection.
         guard (try? store.read().binding) != nil else { return }
-        disconnect("Your Apple Account changed. Reconnect with the original account to resume.")
+        // Keep the offline log, pending edits and paused state intact. A
+        // confirmed sign-out, mismatch or revocation still detaches below.
+        run(.normal, recheck ?? { try await self.synchronize() })
     }
 
     private func disconnect(_ reason: String) {
@@ -223,6 +233,7 @@ final class CloudCoordinator: ObservableObject {
         do {
             try store.update { $0.disconnect() }
             invitation.clearAccess()
+            ownerShareChecked = false
             confirmedSync = nil
             missingZone = false
             feedingDayIssue = nil
@@ -299,7 +310,9 @@ final class CloudCoordinator: ObservableObject {
                 feedingDayIssue = "Waiting for the owner’s feeding day. Ask them to update and open Milk Tap, then sync again."
             default:
                 let failure = syncDiagnostic(error, shared: exchange.binding.shared, record: .feedingDay)
-                if exchange.binding.shared && failure.participantAccessDenied { throw failure }
+                if exchange.binding.shared && (failure.participantAccessDenied || failure.needsAccountCheck) {
+                    throw failure
+                }
                 feedingDayIssue = "The feeding day couldn’t sync. Your local setting is safe. Check iCloud and try Sync now."
                 syncFailure = failure
             }
@@ -438,7 +451,7 @@ final class CloudCoordinator: ObservableObject {
                 guard let original, original.stage == .save else { throw error }
                 let check = InvitationFailure(error, stage: .recover, configuration: self.configuration)
                 self.invitation.failedCheck(original: original, result: "Check incomplete. " + check.message)
-                self.handleIdentityError(error)
+                await self.handleIdentityError(error)
             }
         }
     }
@@ -462,6 +475,7 @@ final class CloudCoordinator: ObservableObject {
                 if !Task.isCancelled { self.invitation.observe(value) }
             }
             try Task.checkCancellation()
+            ownerShareChecked = true
             if let info {
                 invitation.observe(info)
             } else if partner?.accepted == true {
@@ -563,7 +577,7 @@ final class CloudCoordinator: ObservableObject {
             try Task.checkCancellation()
         } catch {
             try Task.checkCancellation()
-            handle(error)
+            await handle(error)
             throw syncDiagnostic(error, shared: true)
         }
     }
@@ -594,6 +608,7 @@ final class CloudCoordinator: ObservableObject {
             try Task.checkCancellation()
             self.invitation = InvitationState()
             self.invitationContact = ""
+            self.ownerShareChecked = true
             self.issue = "Sharing stopped. Your history is still available to you."
         }
     }
@@ -606,6 +621,8 @@ final class CloudCoordinator: ObservableObject {
                 return "iCloud storage is full. Your changes are saved here. Free space and tap Sync now."
             case .networkFailure, .networkUnavailable, .serviceUnavailable, .requestRateLimited, .zoneBusy:
                 return "Waiting for connection. Changes are saved on this iPhone."
+            case .accountTemporarilyUnavailable:
+                return "Waiting for iCloud. Your changes are saved on this iPhone."
             case .notAuthenticated:
                 return "Sign in to the original Apple Account in Settings to use iCloud."
             case .permissionFailure, .unknownItem, .zoneNotFound, .userDeletedZone:
@@ -614,6 +631,7 @@ final class CloudCoordinator: ObservableObject {
             }
         }
         switch error {
+        case CloudFailure.unavailable: return "Waiting for iCloud. Your changes are saved on this iPhone."
         case CloudFailure.ineligible: return "This history can’t sync with that account or invitation. Check your iCloud settings."
         case CloudFailure.removed: return "Sharing has ended. This iPhone’s own history is available again."
         case CloudFailure.signedOut, CloudFailure.wrongAccount:
@@ -635,11 +653,13 @@ final class CloudCoordinator: ObservableObject {
                                  scope: shared ? .sharedDatabase : .privateDatabase, record: record ?? write?.record)
     }
 
-    private func handle(_ operationError: Error) {
+    private func handle(_ operationError: Error) async {
+        guard !Task.isCancelled else { return }
         confirmedSync = nil
         let error = (operationError as? ZoneWriteFailure)?.cause ?? operationError
         let reason = Self.message(error)
-        let participant = (try? store.read().binding?.shared) == true
+        let binding = try? store.read().binding
+        let participant = binding?.shared == true
         switch error {
         case CloudFailure.signedOut, CloudFailure.wrongAccount:
             disconnect(reason)
@@ -653,6 +673,22 @@ final class CloudCoordinator: ObservableObject {
         let failure = syncDiagnostic(operationError, shared: participant)
         if participant && failure.participantAccessDenied {
             disconnect("Shared history is unavailable. Check your Apple Account and access before reconnecting.")
+            syncFailure = failure
+            return
+        }
+        if participant && failure.needsAccountCheck {
+            // A failed authentication doesn't establish that membership
+            // ended. Verify once without replaying the failed write.
+            var identityError: CloudFailure?
+            do { try await channel().verifyAccount() }
+            catch let problem as CloudFailure { identityError = problem }
+            catch { /* An inconclusive check leaves the offline queue intact. */ }
+            guard !Task.isCancelled, (try? store.read().binding) == binding else { return }
+            if let problem = identityError, problem == .signedOut || problem == .wrongAccount {
+                disconnect(Self.message(problem))
+                return
+            }
+            issue = "Waiting for iCloud to verify your Apple Account. Your changes are saved here. Try Sync now."
             syncFailure = failure
             return
         }

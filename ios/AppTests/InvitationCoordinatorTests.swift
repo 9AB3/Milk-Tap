@@ -3,7 +3,7 @@ import XCTest
 @testable import MilkTap
 
 /// Exercise the coordinator's real queue, interruption and delivery state.
-/// The temporary store is unbound, so refresh only drains scheduled work.
+/// The temporary store uses an offline filename, so refresh only drains scheduled work.
 final class InvitationCoordinatorTests: XCTestCase {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private let contact = " partner@example.org "
@@ -21,7 +21,7 @@ final class InvitationCoordinatorTests: XCTestCase {
     }
 
     @MainActor
-    func testNestedDenialDetachesOnlyTheSharedLogAndPreservesItsPendingWork() async throws {
+    private func connectedGuest() throws -> CloudCoordinator {
         let cloud = coordinator()
         let binding = SyncBinding(accountID: "guest", zoneName: SyncBinding.personalZone,
                                   ownerName: "owner", shared: true)
@@ -30,9 +30,93 @@ final class InvitationCoordinatorTests: XCTestCase {
             $0.choosePrivacy(true)
             try $0.apply(.start(.left))
         }
+        return cloud
+    }
+
+    @MainActor
+    func testAccountStatusChangesPreservePendingTimerAndNeverReplayStaleWork() async throws {
+        let cloud = try connectedGuest()
+        let before = try cloud.store.read()
+        var checks = 0
+        cloud.scheduleSync { XCTFail("Superseded sync ran") }
+        cloud.accountChanged {
+            checks += 1
+            throw CloudFailure.unavailable
+        }
+        await cloud.refresh()
+        XCTAssertEqual(checks, 1)
+        XCTAssertEqual(try cloud.store.read(), before)
+        XCTAssertTrue(cloud.issue?.contains("Waiting for iCloud") == true)
+        cloud.accountChanged { checks += 1 }
+        await cloud.refresh()
+        XCTAssertEqual(checks, 2)
+        XCTAssertNil(cloud.issue)
+        XCTAssertNil(cloud.invitation.failure)
+        XCTAssertNil(cloud.syncFailure)
+        XCTAssertEqual(try coordinator().store.read(), before)
+    }
+
+    @MainActor
+    func testAccountNotificationLeavesPausedOwnerPausedAndRecoversPartnerStatus() async throws {
+        let cloud = coordinator()
+        let binding = SyncBinding(accountID: "owner", zoneName: SyncBinding.personalZone,
+                                  ownerName: CKCurrentUserDefaultName, shared: false)
+        try cloud.store.update { try $0.connect(binding, includeLocal: true) }
+        cloud.pause()
+        let service = InvitationService()
+        let partner = PartnerInfo(shareTag: "saved", name: nil, accepted: true, url: nil)
+        service.reads = [.success(partner), .success(partner)]
+        for _ in 0..<2 {
+            cloud.accountChanged { try await cloud.recoverOwner(service.operation) }
+            XCTAssertFalse(cloud.ownerShareChecked)
+            await cloud.refresh()
+            XCTAssertTrue(cloud.ownerShareChecked)
+            XCTAssertEqual(cloud.partner, partner)
+            XCTAssertNil(cloud.invitation.failure)
+            XCTAssertEqual(try cloud.store.read().binding, binding)
+            XCTAssertFalse(try cloud.store.read().syncEnabled)
+        }
+        XCTAssertEqual(service.writes, 0)
+    }
+
+    @MainActor
+    func testTemporaryAuthenticationFailureDoesNotRevokePartnerMembership() async throws {
+        let cloud = try connectedGuest()
+        let before = try cloud.store.read()
+        for code in [CKError.Code.notAuthenticated, .accountTemporarilyUnavailable] {
+            let nested = NSError(domain: CKErrorDomain, code: CKError.Code.partialFailure.rawValue, userInfo: [
+                CKPartialErrorsByItemIDKey: ["session": NSError(domain: CKErrorDomain, code: code.rawValue)]
+            ])
+            cloud.scheduleSync { throw ZoneWriteFailure(cause: nested, record: .session) }
+            await cloud.refresh()
+            let failure = try XCTUnwrap(cloud.syncFailure)
+            XCTAssertFalse(failure.participantAccessDenied)
+            XCTAssertEqual(failure.needsAccountCheck, code == .notAuthenticated)
+            XCTAssertEqual(try cloud.store.read(), before)
+        }
+    }
+
+    @MainActor
+    func testConfirmedAccountLossOrRevocationStillHidesSharedTimer() async throws {
+        for reason in [CloudFailure.signedOut, .wrongAccount, .removed] {
+            let cloud = try connectedGuest()
+            cloud.accountChanged { throw reason }
+            await cloud.refresh()
+            let state = try cloud.store.read()
+            XCTAssertNil(state.binding)
+            XCTAssertNil(state.active)
+            XCTAssertEqual(state.quarantinedChangeCount, 1)
+            try FileManager.default.removeItem(at: directory)
+        }
+    }
+
+    @MainActor
+    func testNestedDenialDetachesOnlyTheSharedLogAndPreservesItsPendingWork() async throws {
+        let cloud = try connectedGuest()
         let combined = NSError(domain: CKErrorDomain, code: CKError.Code.partialFailure.rawValue, userInfo: [
             CKPartialErrorsByItemIDKey: [
                 "head": NSError(domain: CKErrorDomain, code: CKError.Code.batchRequestFailed.rawValue),
+                "account": NSError(domain: CKErrorDomain, code: CKError.Code.notAuthenticated.rawValue),
                 "session": NSError(domain: CKErrorDomain, code: CKError.Code.permissionFailure.rawValue)
             ]
         ])

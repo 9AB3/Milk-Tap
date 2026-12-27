@@ -294,8 +294,14 @@ struct SharingRows: View {
             management
         } else {
             if cloud.invitation.status == .ready {
-                Label("Not connected", systemImage: "person.badge.plus")
-                    .font(.subheadline).foregroundStyle(Color.milkSecondary)
+                if model.state.binding != nil && !cloud.ownerShareChecked {
+                    Label(cloud.busy ? "Checking partner connection…" : "Partner connection unverified",
+                          systemImage: "icloud")
+                        .font(.subheadline).foregroundStyle(Color.milkSecondary)
+                } else {
+                    Label("Not connected", systemImage: "person.badge.plus")
+                        .font(.subheadline).foregroundStyle(Color.milkSecondary)
+                }
             }
             invitation
             if let failure = cloud.invitation.failure, model.state.syncEnabled,

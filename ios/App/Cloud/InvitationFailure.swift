@@ -90,6 +90,7 @@ struct InvitationFailure: Error, Equatable, Sendable {
     private(set) var details: String
     private(set) var isUnexplainedInvalidArguments = false
     private(set) var participantAccessDenied = false
+    private(set) var needsAccountCheck = false
 
     /// Called only when an independent read found an existing record share.
     /// The original rejection and its diagnostic codes remain visible.
@@ -123,6 +124,7 @@ struct InvitationFailure: Error, Equatable, Sendable {
         }
         let evidence = CloudEvidence(error)
         participantAccessDenied = evidence.participantAccessDenied
+        needsAccountCheck = evidence.needsAccountCheck
         let issue = Self.issue(for: error, evidence: evidence, stage: stage, configuration: configuration)
         message = issue.message
         var lines = ["Stage · \(stage.title)", "Environment · \(environment)",
@@ -335,10 +337,14 @@ private struct CloudEvidence {
 
     var signature: Signature? { signatures.count == 1 ? signatures.first : nil }
     var hasCloudCode: Bool { !codes.isEmpty }
+    var needsAccountCheck: Bool {
+        codes.contains(CKError.Code.notAuthenticated.rawValue) &&
+            !codes.contains(CKError.Code.accountTemporarilyUnavailable.rawValue)
+    }
     var participantAccessDenied: Bool {
         // A batch rollback or outer partialFailure must never mask a denial
         // that would detach this participant on a single-record request.
-        let access: [CKError.Code] = [.permissionFailure, .zoneNotFound, .userDeletedZone, .notAuthenticated]
+        let access: [CKError.Code] = [.permissionFailure, .zoneNotFound, .userDeletedZone]
         return access.contains { codes.contains($0.rawValue) }
     }
 
